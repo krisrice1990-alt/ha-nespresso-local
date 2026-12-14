@@ -144,7 +144,8 @@ async def _probe_host(host: str, timeout: float) -> DiscoveredMachine | None:
             hostname = None
     except (OSError, asyncio.TimeoutError):
         pass
-    if not open_ports and not (hostname and any(h in hostname.lower() for h in NAME_HINTS)):
+    # Only the coffee maker: never surface other LAN devices.
+    if not (hostname and any(h in hostname.lower() for h in NAME_HINTS)):
         return None
     return DiscoveredMachine(host=host, hostname=hostname, open_ports=open_ports)
 
@@ -152,9 +153,8 @@ async def _probe_host(host: str, timeout: float) -> DiscoveredMachine | None:
 async def async_discover(timeout: float = 0.6) -> list[DiscoveredMachine]:
     """Scan Home Assistant's LAN(s) for the machine. No IP entry needed.
 
-    Candidates whose hostname mentions Nespresso/Vertuo sort first; other
-    devices that answer on common ports are listed too, because the
-    machine's hostname/ports are not verified yet.
+    Only devices that identify as Nespresso/Vertuo/Nestle (hostname,
+    mDNS, or SSDP) are returned. Other LAN devices are never shown.
     """
     hosts: list[str] = []
     for net in local_subnets():
@@ -166,5 +166,74 @@ async def async_discover(timeout: float = 0.6) -> list[DiscoveredMachine]:
             return await _probe_host(host, timeout)
 
     found = [r for r in await asyncio.gather(*(bounded(h) for h in hosts)) if r]
-    found.sort(key=lambda d: (not d.likely, d.host))
+    for extra in await asyncio.gather(_mdns_discover(), _ssdp_discover()):
+        for d in extra:
+            if d.host not in {f.host for f in found}:
+                found.append(d)
+    found.sort(key=lambda d: d.host)
     return found
+
+
+async def _mdns_discover(wait: float = 2.0) -> list[DiscoveredMachine]:
+    """Ask mDNS who is out there; keep only Nespresso-like names."""
+    import struct
+    # PTR query for _services._dns-sd._udp.local
+    qname = b"".join(bytes([len(x)]) + x.encode() for x in
+                     ("_services", "_dns-sd", "_udp", "local")) + b"\x00"
+    query = struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + qname + struct.pack(">HH", 12, 1)
+    loop = asyncio.get_running_loop()
+    found: dict[str, DiscoveredMachine] = {}
+    try:
+        transport, protocol = await loop.create_datagram_endpoint(
+            asyncio.DatagramProtocol, local_addr=("0.0.0.0", 0))
+    except OSError:
+        return []
+    queue: asyncio.Queue = asyncio.Queue()
+    protocol.datagram_received = lambda data, addr: queue.put_nowait((data, addr))
+    try:
+        transport.sendto(query, ("224.0.0.251", 5353))
+        end = loop.time() + wait
+        while loop.time() < end:
+            try:
+                data, addr = await asyncio.wait_for(queue.get(), end - loop.time())
+            except asyncio.TimeoutError:
+                break
+            text = data.decode("utf-8", "ignore").lower()
+            if any(h in text for h in NAME_HINTS):
+                found[addr[0]] = DiscoveredMachine(host=addr[0], hostname="Nespresso (mDNS)")
+    except OSError:
+        pass
+    finally:
+        transport.close()
+    return list(found.values())
+
+
+async def _ssdp_discover(wait: float = 2.0) -> list[DiscoveredMachine]:
+    """SSDP M-SEARCH; keep only Nespresso-like responders."""
+    loop = asyncio.get_running_loop()
+    found: dict[str, DiscoveredMachine] = {}
+    try:
+        transport, protocol = await loop.create_datagram_endpoint(
+            asyncio.DatagramProtocol, local_addr=("0.0.0.0", 0))
+    except OSError:
+        return []
+    queue: asyncio.Queue = asyncio.Queue()
+    protocol.datagram_received = lambda data, addr: queue.put_nowait((data, addr))
+    msg = (b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+           b'MAN: "ssdp:discover"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n')
+    try:
+        transport.sendto(msg, ("239.255.255.250", 1900))
+        end = loop.time() + wait
+        while loop.time() < end:
+            try:
+                data, addr = await asyncio.wait_for(queue.get(), end - loop.time())
+            except asyncio.TimeoutError:
+                break
+            text = data.decode("utf-8", "ignore").lower()
+            if any(h in text for h in NAME_HINTS):
+                found[addr[0]] = DiscoveredMachine(host=addr[0], hostname="Nespresso (SSDP)")
+    except OSError:
+        pass
+    finally:
+        transport.close()
+    return list(found.values())

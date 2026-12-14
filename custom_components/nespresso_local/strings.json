@@ -9,14 +9,14 @@
     "step": {
       "pick": {
         "title": "Pick your Nespresso machine",
-        "description": "Found these devices on your network. Pick the Nespresso machine (wake it up first if it is not listed).",
+        "description": "Found a Nespresso machine on your network.",
         "data": {
           "host": "Device"
         }
       },
       "manual": {
         "title": "Nespresso Smart Local",
-        "description": "Could not find it automatically. Wake the machine and try again, or enter its IP address or hostname.",
+        "description": "Could not find the coffee maker on your network. Wake it up, make sure it is on Wi-Fi, and try again. Only the coffee maker is searched for \u2014 other devices are ignored.",
         "data": {
           "host": "Host / IP address"
         }
