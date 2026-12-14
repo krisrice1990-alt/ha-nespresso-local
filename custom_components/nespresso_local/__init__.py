@@ -1,4 +1,4 @@
-"""Nespresso Smart Local WiFi, modelled on Nespresso Smart v2026.12.2.
+"""Nespresso Smart Local, modelled on Nespresso Smart v2026.12.2.
 
 Same structure/entities as that custom integration, with Bluetooth
 transport replaced by local Wi-Fi/LAN. Read-only: no brew button, no

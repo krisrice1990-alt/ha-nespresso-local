@@ -15,7 +15,7 @@
         }
       },
       "manual": {
-        "title": "Nespresso Local WiFi",
+        "title": "Nespresso Smart Local",
         "description": "Could not find it automatically. Wake the machine and try again, or enter its IP address or hostname.",
         "data": {
           "host": "Host / IP address"

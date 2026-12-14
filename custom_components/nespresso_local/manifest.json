@@ -1,6 +1,6 @@
 {
   "domain": "nespresso_local",
-  "name": "Nespresso Smart Local WiFi",
+  "name": "Nespresso Smart Local",
   "categories": [
     "appliances_cleaning.cooking"
   ],
@@ -12,7 +12,7 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "requirements": [],
-  "version": "2026.12.2-local.2",
+  "version": "2026.12.2-local.3",
   "issue_tracker": "https://github.com/krisrice1990-alt/ha-nespresso-local/issues",
   "dhcp": [
     {

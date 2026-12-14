@@ -1,4 +1,4 @@
-# Nespresso Local WiFi — Home Assistant prototype
+# Nespresso Smart Local — Home Assistant prototype
 
 Built 2026-12-14 following the For Uncle handoff. **Read-only prototype.
 No local protocol has been verified on real hardware yet, and deployment
@@ -39,9 +39,9 @@ Home Assistant 2026.11+ renamed the community store to the **Marketplace**
 1. Settings -> Marketplace -> **Add from link**
 2. Paste `https://github.com/krisrice1990-alt/ha-nespresso-local`
    (connect GitHub in the Marketplace if it asks — needed for custom repos)
-3. Install **Nespresso Smart Local WiFi**, restart Home Assistant
+3. Install **Nespresso Smart Local**, restart Home Assistant
 4. Settings -> Devices & services -> Add integration ->
-   "Nespresso Smart Local WiFi" — it scans your network and finds the
+   "Nespresso Smart Local" — it scans your network and finds the
    machine automatically (wake the machine first). No IP entry needed.
 
 ## Modelled on Nespresso Smart v2026.12.2
@@ -49,8 +49,7 @@ Per owner instruction, this build follows renaudallard/homeassistant_nespresso_s
 v2026.12.2 as the instruction/template: same integration structure
 (coordinator, entity base, models, diagnostics, sensor/binary_sensor
 descriptions with the same keys), same 60s scan interval, same device model
-fields. Changes: domain `nespresso_local` (no clash), name "Nespresso Smart
-Local WiFi", version `2026.12.2-local.1`, Bluetooth transport replaced with
+fields. Changes: domain `nespresso_local` (no clash), name "Nespresso Smart Local", version `2026.12.2-local.1`, Bluetooth transport replaced with
 local Wi-Fi/LAN, and writable platforms (brew button, recipe/temperature
 selects, water-hardness/capsule numbers) omitted until verified locally —
 handoff forbids automatic brewing and unverified writes.
