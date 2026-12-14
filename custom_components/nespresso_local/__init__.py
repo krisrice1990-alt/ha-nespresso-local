@@ -1,23 +1,24 @@
 """Nespresso Smart Local, modelled on Nespresso Smart v2026.12.2.
 
-Same structure/entities as that custom integration, with Bluetooth
-transport replaced by local Wi-Fi/LAN. Read-only: no brew button, no
-selects/numbers, no startup writes. Deployment to household HA pending
-approval and live verification.
+Connects over Bluetooth the way Nespresso Smart does (discovery by
+service UUID, read-only status/info/Wi-Fi reads), with the LAN probe as
+fallback for manual/LAN entries. Read-only: no brew button, no
+selects/numbers, no startup writes except a user-supplied auth token.
+Live verification pending.
 """
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_HOST, DOMAIN
+from .const import DOMAIN
 from .coordinator import NespressoCoordinator
 
 PLATFORMS = ["binary_sensor", "sensor"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    coordinator = NespressoCoordinator(hass, entry.data[CONF_HOST])
+    coordinator = NespressoCoordinator(hass, dict(entry.data))
     await coordinator.async_refresh()  # tolerate asleep/unavailable at startup
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

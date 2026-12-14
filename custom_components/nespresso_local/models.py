@@ -1,8 +1,8 @@
 """Data model modelled on Nespresso Smart v2026.12.2 (renaudallard).
 
 Same field names as that integration's NespressoMachineData, so entities
-line up 1:1. Difference: transport is local Wi-Fi/LAN, not Bluetooth, and
-fields stay None (unknown) until a verified LAN protocol fills them.
+line up 1:1. Difference: transport is Bluetooth like Nespresso Smart (LAN probe as fallback),
+and fields stay None (unknown) when the machine does not report them.
 """
 from __future__ import annotations
 
@@ -31,3 +31,5 @@ class NespressoMachineData:
     error_code: int | None = None
     water_hardness: int | None = None
     caps_counter: int | None = None
+    wifi_ip: str | None = None
+    auth_required: bool = False

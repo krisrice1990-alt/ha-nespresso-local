@@ -4,7 +4,8 @@
       "already_configured": "This machine is already configured"
     },
     "error": {
-      "host_required": "Host is required"
+      "host_required": "Host is required",
+      "invalid_auth_token": "That does not look like a pairing key (32 hex characters) or CMID (16 hex characters). Leave it empty if you do not have one."
     },
     "step": {
       "pick": {
@@ -16,9 +17,16 @@
       },
       "manual": {
         "title": "Nespresso Smart Local",
-        "description": "Could not find the coffee maker on your network. Wake it up, make sure it is on Wi-Fi, and try again. Only the coffee maker is searched for \u2014 other devices are ignored.",
+        "description": "Could not find the coffee maker over Bluetooth or on your network. Wake it up, keep it near Home Assistant or a Bluetooth proxy, and try again. Only the coffee maker is searched for \u2014 other devices are ignored.",
         "data": {
           "host": "Host / IP address"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "{name}",
+        "description": "Found your coffee maker over Bluetooth. If the Nespresso app already paired it, paste the pairing key from your Nespresso account so it will report status. Leave empty to try without one.",
+        "data": {
+          "auth_token": "Auth token / pairing key (optional)"
         }
       }
     }

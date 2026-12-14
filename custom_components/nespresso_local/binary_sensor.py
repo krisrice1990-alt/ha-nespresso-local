@@ -22,7 +22,7 @@ class NespressoBinarySensorDescription(BinarySensorEntityDescription):
 
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[NespressoBinarySensorDescription, ...] = (
-    NespressoBinarySensorDescription(key="reachable", translation_key="reachable", name="Reachable on LAN", device_class=BinarySensorDeviceClass.CONNECTIVITY),
+    NespressoBinarySensorDescription(key="reachable", translation_key="reachable", name="Reachable", device_class=BinarySensorDeviceClass.CONNECTIVITY),
     NespressoBinarySensorDescription(key="error_present", translation_key="error_present", name="Error", device_class=BinarySensorDeviceClass.PROBLEM),
     NespressoBinarySensorDescription(key="water_tank_empty", translation_key="water_tank_empty", name="Water tank empty"),
     NespressoBinarySensorDescription(key="descaling_needed", translation_key="descaling_needed", name="Descaling needed"),

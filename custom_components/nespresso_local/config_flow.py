@@ -1,5 +1,15 @@
-"""Config flow: automatic LAN discovery, manual host as fallback."""
+"""Config flow: Bluetooth discovery like Nespresso Smart, LAN fallback.
+
+Only the coffee maker is ever shown: advertisements must carry a
+Nespresso service UUID (or Nespresso/Vertuo name). Confirm step takes an
+optional auth token (pairing key from the Nespresso account, or 16-hex
+CMID); without one, no token is written and protected reads may be
+refused until a token is supplied.
+"""
 from __future__ import annotations
+
+import asyncio
+import logging
 
 import voluptuous as vol
 
@@ -7,21 +17,11 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST as HA_CONF_HOST
 from homeassistant.helpers import selector
 
+from .ble_client import FAMILY_NAMES, family_from_service_uuids, normalize_auth_token
 from .client import DiscoveredMachine, async_discover
-from .const import DOMAIN
+from .const import CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_FAMILY, CONF_NAME, DOMAIN
 
-# Nespresso BLE service UUIDs (Barista / Venus Vertuo Next / VMini),
-# modelled on Nespresso Smart v2026.12.2.
-BLE_SERVICE_UUIDS = {
-    "65241910-0253-11e7-93ae-92361f002671",
-    "06aa1910-f22a-11e3-9daa-0002a5d5c51b",
-    "96600100-526e-4676-a11a-af1eb848165b",
-}
-# Read-only Wi-Fi current-setting characteristics per family.
-WIFI_CURRENT_CHARS = (
-    "06aa3a29-f22a-11e3-9daa-0002a5d5c51b",  # Venus
-    "e0f00202-5c88-455f-98ba-cfe7db1a7d1d",  # VMini
-)
+_LOGGER = logging.getLogger(__name__)
 
 
 class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -29,34 +29,97 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._found: list[DiscoveredMachine] = []
+        self._ble_address: str | None = None
+        self._ble_family: str | None = None
+        self._ble_name: str = "Nespresso"
 
-    async def _create(self, host: str):
+    async def _create_host(self, host: str):
         await self.async_set_unique_id(f"{DOMAIN}_{host}")
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=f"Nespresso ({host})", data={HA_CONF_HOST: host}
         )
 
+    # -- Bluetooth, the Nespresso Smart way ----------------------------
+    async def async_step_bluetooth(self, discovery_info):
+        """HA heard a Nespresso advertisement (manifest matchers)."""
+        family = family_from_service_uuids(discovery_info.service_uuids)
+        _LOGGER.debug(
+            "BLE discovery %s name=%r family=%s",
+            discovery_info.address, discovery_info.name, family,
+        )
+        await self.async_set_unique_id(discovery_info.address.upper())
+        self._abort_if_unique_id_configured()
+        self._ble_address = discovery_info.address
+        self._ble_family = family
+        self._ble_name = discovery_info.name or (
+            f"Nespresso {FAMILY_NAMES.get(family, '')}".strip()
+        )
+        self.context["title_placeholders"] = {"name": self._ble_name}
+        return await self.async_step_bluetooth_confirm()
+
+    async def async_step_bluetooth_confirm(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            token = (user_input.get(CONF_AUTH_TOKEN) or "").strip()
+            auth = normalize_auth_token(token) if token else None
+            if token and auth is None:
+                errors[CONF_AUTH_TOKEN] = "invalid_auth_token"
+            else:
+                data = {
+                    CONF_ADDRESS: self._ble_address,
+                    CONF_FAMILY: self._ble_family,
+                    CONF_NAME: self._ble_name,
+                }
+                if auth:
+                    data[CONF_AUTH_TOKEN] = auth
+                return self.async_create_entry(title=self._ble_name, data=data)
+        return self.async_show_form(
+            step_id="bluetooth_confirm",
+            description_placeholders={"name": self._ble_name},
+            data_schema=vol.Schema(
+                {vol.Optional(CONF_AUTH_TOKEN, default=""): str}
+            ),
+            errors=errors,
+        )
+
+    async def _wait_for_bluetooth(self):
+        """Wait up to 30s for a Nespresso advertisement; proxies count."""
+        try:
+            from homeassistant.components import bluetooth
+        except ImportError:
+            return None
+        for _ in range(30):
+            for info in bluetooth.async_discovered_service_info(
+                self.hass, connectable=False
+            ):
+                family = family_from_service_uuids(info.service_uuids)
+                name = (info.name or "").lower()
+                if family or "nespresso" in name or "vertuo" in name:
+                    return info
+            await asyncio.sleep(1)
+        return None
+
+    # -- User / LAN fallback -------------------------------------------
     async def async_step_user(self, user_input=None):
-        """Find the coffee maker: Bluetooth first, then LAN. No IP entry."""
-        bt_host = await self._bluetooth_find()
-        if bt_host:
-            return await self._create(bt_host)
+        """Bluetooth first (only the coffee maker), then LAN, then manual."""
+        info = await self._wait_for_bluetooth()
+        if info is not None:
+            return await self.async_step_bluetooth(info)
         self._found = await async_discover()
         likely = [d for d in self._found if d.likely]
         if len(likely) == 1:
-            return await self._create(likely[0].host)
+            return await self._create_host(likely[0].host)
         if self._found:
             return await self.async_step_pick()
         return await self.async_step_manual()
 
     async def async_step_pick(self, user_input=None):
-        errors = {}
         if user_input is not None:
             host = user_input[HA_CONF_HOST]
             if host == "__manual__":
                 return await self.async_step_manual()
-            return await self._create(host)
+            return await self._create_host(host)
         options = [
             selector.SelectOptionDict(value=d.host, label=d.label)
             for d in self._found
@@ -75,7 +138,6 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                 )}
             ),
-            errors=errors,
         )
 
     async def async_step_manual(self, user_input=None):
@@ -85,7 +147,7 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not host:
                 errors["base"] = "host_required"
             else:
-                return await self._create(host)
+                return await self._create_host(host)
         return self.async_show_form(
             step_id="manual",
             data_schema=vol.Schema({vol.Required(HA_CONF_HOST): str}),
@@ -93,71 +155,7 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_dhcp(self, discovery_info):
-        """Router announced a Nespresso-like hostname."""
-        return await self._create(discovery_info.ip)
+        return await self._create_host(discovery_info.ip)
 
     async def async_step_zeroconf(self, discovery_info):
-        host = discovery_info.host
-        return await self._create(host)
-
-
-    async def _bluetooth_find(self) -> str | None:
-        """Find the machine over Bluetooth and read its Wi-Fi IP.
-
-        Only Nespresso BLE services match, so no other device is shown.
-        Read-only: connects, reads the Wi-Fi current-setting
-        characteristic, disconnects. Sends no machine commands.
-        """
-        try:
-            from homeassistant.components import bluetooth
-        except ImportError:
-            return None
-        # Wait for an advertisement: the machine only advertises while
-        # awake, and a single instant check misses it. connectable=False
-        # so Bluetooth proxies count too (same as Nespresso Smart).
-        import asyncio
-
-        for _ in range(30):
-            for info in bluetooth.async_discovered_service_info(
-                self.hass, connectable=False
-            ):
-                uuids = {u.lower() for u in (info.service_uuids or [])}
-                name = (info.name or "").lower()
-                if not (uuids & BLE_SERVICE_UUIDS) and not any(
-                    h in name for h in ("nespresso", "vertuo")
-                ):
-                    continue
-                ip = await self._ble_read_wifi_ip(info.device)
-                if ip:
-                    return ip
-                return info.address
-            await asyncio.sleep(1)
-        return None
-
-    async def _ble_read_wifi_ip(self, device) -> str | None:
-        import re
-
-        try:
-            from bleak import BleakClient
-        except ImportError:
-            return None
-        try:
-            async with BleakClient(device, timeout=15) as client:
-                for char in WIFI_CURRENT_CHARS:
-                    try:
-                        raw = await client.read_gatt_char(char)
-                    except Exception:  # noqa: BLE001 - try next family
-                        continue
-                    match = re.search(
-                        rb"\b(?:\d{1,3}\.){3}\d{1,3}\b", bytes(raw)
-                    )
-                    if match:
-                        return match.group().decode()
-        except Exception:  # noqa: BLE001 - discovery must not crash setup
-            return None
-        return None
-
-    async def async_step_bluetooth(self, discovery_info):
-        """Home Assistant spotted the coffee maker over Bluetooth."""
-        ip = await self._ble_read_wifi_ip(discovery_info.device)
-        return await self._create(ip or discovery_info.address)
+        return await self._create_host(discovery_info.host)
