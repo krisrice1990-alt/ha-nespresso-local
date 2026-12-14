@@ -51,7 +51,14 @@ reads: entities stay unknown, `auth_required` is set, and the log
 explains. Use **Reconfigure** on the entry to paste the pairing key
 later; a machine the integration paired with a token of its own
 accepts no other until it is factory reset. Token values are never
-logged or shown in diagnostics. If sensors stay unknown, search the
+logged or shown in diagnostics. Protected reads also need an
+encrypted Bluetooth link: through an ESPHome proxy the integration
+asks the proxy to pair (the proxy needs `active: true` under
+`bluetooth_proxy`) and remembers machines that want encryption, so
+later connections pair up front, with backoff if pairing keeps
+failing. On a local adapter BlueZ owns security and the integration
+never calls pair() there; pair the machine once with `bluetoothctl`
+(agent `NoInputNoOutput`) on the Home Assistant host instead. If sensors stay unknown, search the
 Home Assistant log for `nespresso`: onboarding, the pairing state
 (none/temporary/final/undefined) behind a refusal, unavailability,
 and the first successful report are all logged at warning/info
@@ -74,7 +81,7 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.13)
+## Entities, events, options, services (v2026.12.2-local.14)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -134,4 +141,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.13`.
+`2026.12.2-local.14`.

@@ -16,7 +16,12 @@ import time
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .ble_client import BleUnavailable, NespressoBleClient
+from .ble_client import (
+    BleUnavailable,
+    NespressoBleClient,
+    needs_encryption,
+    remember_encryption,
+)
 from .client import NespressoLocalClient
 from .const import (
     CONF_ADDRESS,
@@ -79,6 +84,8 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         self._ble_client: NespressoBleClient | None = None
         self._auth_token = entry_data.get(CONF_AUTH_TOKEN)
         self._warned_auth = False
+        self._warned_encryption = False
+        self._encryption_saved = False
         self._warned_unavailable = False
         self._logged_reporting = False
         # Brew choices set by the select entities, used by the brew button
@@ -135,6 +142,15 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         self.brews_since_descaling = int(stored.get("brews_since_descaling", 0))
         self.last_descaling = stored.get("last_descaling")
         self._brew_baseline = stored.get("machine_state")
+        # Encryption memory persists with the counters, like
+        # Nespresso Smart, so a restart pairs pre-emptively instead
+        # of relearning from a refused/timed-out plain-link read.
+        # Address-checked: a different machine under this entry
+        # must not inherit the old machine's flag.
+        if stored.get("needs_encryption") and stored.get(
+                "encryption_address") in (None, self.address):
+            remember_encryption(self.address)
+            self._encryption_saved = True
         if self.last_descaling is None:
             self.last_descaling = time.time()
             self._save_counters()
@@ -146,7 +162,15 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
                 "brews_since_descaling": self.brews_since_descaling,
                 "last_descaling": self.last_descaling,
                 "machine_state": self._brew_baseline,
+                "needs_encryption": needs_encryption(self.address),
+                "encryption_address": self.address,
             }, 15)
+
+    def _note_encryption_learned(self) -> None:
+        """Persist newly learned encryption need (no secrets)."""
+        if self._store is not None and not self._encryption_saved:
+            self._encryption_saved = True
+            self._save_counters()
 
     def _note_update(self, data: NespressoMachineData) -> None:
         state = data.machine_state
@@ -199,7 +223,20 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             self._logged_reporting = False
             return NespressoMachineData(host=self.host, reachable=False)
         self._warned_unavailable = False
-        if status.auth_required and not self._warned_auth:
+        if getattr(status, "encryption_required", False):
+            if not self._warned_encryption:
+                self._warned_encryption = True
+                _LOGGER.warning(
+                    "Coffee maker %s refuses protected reads because "
+                    "the Bluetooth link is not encrypted. Through an "
+                    "ESPHome proxy set 'active: true' under "
+                    "bluetooth_proxy; on a local adapter pair the "
+                    "machine once with bluetoothctl on the Home "
+                    "Assistant host. This is not a pairing-key/token "
+                    "problem until the link is encrypted.",
+                    self.address,
+                )
+        elif status.auth_required and not self._warned_auth:
             self._warned_auth = True
             _LOGGER.warning(
                 "Coffee maker %s needs a valid auth token before it will "
@@ -209,6 +246,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             )
         if status.machine_state and not status.auth_required:
             self._warned_auth = False
+            self._warned_encryption = False
             if not self._logged_reporting:
                 self._logged_reporting = True
                 _LOGGER.info(
@@ -281,6 +319,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         return NespressoBleClient(
             self.address, self.family,
             auth_token=self._auth_token, device_provider=self._ble_device,
+            encryption_learned_callback=self._note_encryption_learned,
         )
 
     # -- explicit user actions (button/select/number/service only) ------

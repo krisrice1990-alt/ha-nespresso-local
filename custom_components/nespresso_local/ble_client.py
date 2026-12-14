@@ -21,6 +21,8 @@ import binascii
 import logging
 import re
 import secrets
+import time
+import weakref
 from dataclasses import dataclass
 
 from .client import MachineStatus
@@ -29,6 +31,25 @@ _LOGGER = logging.getLogger(__name__)
 
 BLE_OP_TIMEOUT = 10.0
 BLE_PAIR_TIMEOUT = 35.0
+
+# ATT errors a machine returns when it will not answer over a plain
+# link (5 = insufficient authentication, 15 = insufficient encryption).
+ATT_NEEDS_ENCRYPTION = frozenset({5, 15})
+
+# Pairing backoff, modelled on Nespresso Smart: after four failed
+# pairing requests, ask only sparsely (one attempt in twenty) instead
+# of on every connection. A short time gate on top keeps a failing
+# poll from burning the pair timeout plus several GATT timeouts every
+# cycle; an explicit user action may still try immediately.
+PAIR_QUIET_AFTER = 4
+PAIR_RETRY_EVERY = 20
+PAIR_BACKOFF_DELAYS = (45.0, 120.0, 300.0, 600.0)
+# Local-adapter onboard timeouts: BlueZ owns security there and we
+# never call pair() (see _att_code), so the only lever is to stop
+# re-testing every poll until the user pairs once via bluetoothctl.
+LOCAL_ENCRYPTION_BACKOFF_DELAYS = (120.0, 300.0, 600.0, 900.0)
+
+_SERVICE_DISCOVERY_ERROR = "service discovery has not been performed yet"
 
 FAMILY_BARISTA = "barista"
 FAMILY_VERTUO_NEXT = "vertuo_next"  # Venus line: Next / Pop / Creatista...
@@ -502,10 +523,15 @@ class BleStatus(MachineStatus):
     caps_counter: int | None = None
     wifi_ip: str | None = None
     auth_required: bool = False
+    encryption_required: bool = False
 
 
 class BleAuthError(Exception):
     """Machine refused: auth token missing or wrong."""
+
+
+class BleEncryptionError(BleAuthError):
+    """Protected reads need an encrypted link we could not raise."""
 
 
 class BleUnavailable(Exception):
@@ -530,18 +556,78 @@ def _att_code(err: BaseException) -> int | None:
     return None
 
 
+# Encryption memory, shared across the fresh client object every poll
+# and action builds (the .13 factory), keyed by machine address.
+#
+# _NEEDS_ENCRYPTION: machines that have refused a plain-link operation
+# (ATT 5/15 through a proxy, or the onboard/status timeout-or-blank
+# refusal pattern from live logs). A proxy clears its paired flag on
+# every connection, so a known machine is paired pre-emptively on the
+# next connection instead of learning from a failed read each time.
+# The coordinator persists this flag with its counters Store, so a
+# restart does not relearn it the noisy way. It is deliberately not
+# cleared by a successful pairing: the next proxy connection starts
+# plain again and still needs the request. Pairing success clears
+# only the failure backoff below.
+_NEEDS_ENCRYPTION: set[str] = set()
+# Clients we already asked to pair on this connection, and clients
+# whose link actually encrypted. Weak sets: a fresh BleakClient per
+# connection must not inherit either mark.
+_ELEVATED_CLIENTS: weakref.WeakSet = weakref.WeakSet()
+_ENCRYPTED_CLIENTS: weakref.WeakSet = weakref.WeakSet()
+# Failed pairing requests per address (lost on restart, like the
+# reference), plus the earliest monotonic time to ask again.
+_PAIR_FAILURES: dict[str, int] = {}
+_PAIR_NEXT_ATTEMPT: dict[str, float] = {}
+# Local-adapter unencrypted-link timeouts per address, same idea:
+# BlueZ cannot be asked to pair from here, so re-testing is sparse.
+_LOCAL_ENCRYPTION_FAILURES: dict[str, int] = {}
+_LOCAL_ENCRYPTION_NEXT_ATTEMPT: dict[str, float] = {}
+
+
+def needs_encryption(address: str | None) -> bool:
+    """True when this machine has refused a plain-link operation."""
+    return bool(address) and address in _NEEDS_ENCRYPTION
+
+
+def remember_encryption(address: str | None) -> None:
+    """Restore what needs_encryption said before a restart."""
+    if address:
+        _NEEDS_ENCRYPTION.add(address)
+
+
+def forget_encryption(address: str | None) -> None:
+    """Drop encryption memory for an address (machine/entry changed)."""
+    if not address:
+        return
+    _NEEDS_ENCRYPTION.discard(address)
+    _PAIR_FAILURES.pop(address, None)
+    _PAIR_NEXT_ATTEMPT.pop(address, None)
+    _LOCAL_ENCRYPTION_FAILURES.pop(address, None)
+    _LOCAL_ENCRYPTION_NEXT_ATTEMPT.pop(address, None)
+
+
+def _is_service_discovery_error(err: BaseException) -> bool:
+    return _SERVICE_DISCOVERY_ERROR in str(err).lower()
+
+
 class NespressoBleClient:
     """One BLE session per poll or explicit user action, like Nespresso Smart."""
 
-    def __init__(self, address, family, auth_token=None, device_provider=None, send_tx_level=True, persistent=False):
+    def __init__(self, address, family, auth_token=None, device_provider=None, send_tx_level=True, persistent=False, encryption_learned_callback=None):
         self.address = address
         self.family = family or FAMILY_VERTUO_NEXT
         self.auth_token = normalize_auth_token(auth_token) if auth_token else None
         self._device_provider = device_provider
-        self._paired_once = False
+        self._encryption_learned_callback = encryption_learned_callback
         self.send_tx_level = send_tx_level
         self.persistent = persistent
         self._client = None
+        # Set when this session proved the link is plain and could not
+        # be encrypted, so callers stop spending GATT timeouts on
+        # protected reads that cannot answer.
+        self._encryption_blocked = False
+        self._explicit_action = False
 
     async def async_close(self):
         if self._client is not None:
@@ -560,7 +646,7 @@ class NespressoBleClient:
             from bleak_retry_connector import establish_connection
             from bleak import BleakClient
 
-            return await establish_connection(
+            client = await establish_connection(
                 BleakClient, device, self.address, max_attempts=3
             )
         except ImportError:
@@ -568,41 +654,305 @@ class NespressoBleClient:
 
             client = BleakClient(device, timeout=15)
             await client.connect()
-            return client
+        # Never write the CMID on a client whose services were never
+        # discovered: that is the live-log failure where the token
+        # write and status read both came back "Service Discovery
+        # has not been performed yet".
+        await self._ensure_services(client)
+        return client
 
-    async def _op(self, coro_factory):
-        """Run a GATT op with timeout; pair once if link must encrypt.
+    async def _ensure_services(self, client=None, force: bool = False) -> bool:
+        """Make sure GATT services are discovered on this client."""
+        client = client if client is not None else self._client
+        if client is None:
+            return False
+        if not force:
+            try:
+                if getattr(client, "services", None):
+                    return True
+            except Exception:  # noqa: BLE001 - undiscovered cache
+                pass
+        get_services = getattr(client, "get_services", None)
+        if not callable(get_services):
+            # Backends without an explicit discovery call discover on
+            # connect; a missing/empty cache alone is not proof of
+            # failure there, and _op recovers if an operation says so.
+            return not force
+        try:
+            await asyncio.wait_for(get_services(), BLE_OP_TIMEOUT)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "Service discovery for %s failed: %s", self.address, err)
+            return False
+        try:
+            return bool(getattr(client, "services", True))
+        except Exception:  # noqa: BLE001
+            return False
 
-        Only through a Bluetooth proxy: on a local adapter (BlueZ)
-        the stack raises security itself and a pair() request from
-        here fails, so never ask there (Nespresso Smart does the same).
+    async def _reconnect_fresh(self) -> bool:
+        """Replace a stale/undiscovered client with a fresh session."""
+        old = self._client
+        self._client = None
+        if old is not None:
+            try:
+                await old.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self._client = await self._connect()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "Fresh reconnect to %s failed: %s", self.address, err)
+            return False
+        if needs_encryption(self.address) and not self._is_local_adapter():
+            return await self._prepare_link()
+        return True
+
+    async def _recover_service_discovery(self) -> bool:
+        """Rediscover services, or reconnect fresh, after that error."""
+        if await self._ensure_services(force=True):
+            return True
+        _LOGGER.debug(
+            "Service discovery still unavailable for %s; "
+            "reconnecting fresh before retrying", self.address)
+        return await self._reconnect_fresh()
+
+    def _is_local_adapter(self, client=None) -> bool:
+        client = client if client is not None else self._client
+        return getattr(client, "backend_id", None) == "bluez_dbus"
+
+    def _mark_needs_encryption(self, source: str) -> None:
+        if self.address in _NEEDS_ENCRYPTION:
+            return
+        _NEEDS_ENCRYPTION.add(self.address)
+        _LOGGER.debug(
+            "Coffee maker %s needs an encrypted Bluetooth link (%s); "
+            "remembering it for later connections",
+            self.address, source)
+        if self._encryption_learned_callback is not None:
+            try:
+                self._encryption_learned_callback()
+            except Exception:  # noqa: BLE001 - persistence is best effort
+                _LOGGER.debug("Encryption-memory save callback failed",
+                              exc_info=True)
+
+    async def _prepare_link(self) -> bool:
+        """Encrypt before protected reads on a machine known to want it.
+
+        True means protected operations are worth attempting. False
+        means this machine has refused a plain link before and this
+        connection is still plain (pairing failed or is backing
+        off), so attempting them would only burn GATT timeouts.
+
+        Local adapter (BlueZ): never call pair() here. BlueZ raises
+        security itself and has no pairing agent to answer a request
+        from the integration; Nespresso Smart deliberately avoids it
+        and the one-time fix is bluetoothctl on the HA host. A known
+        local machine is re-tested only sparsely (see
+        _record_local_encryption_failure) so polls stay fast until
+        that pairing exists; an explicit user action re-tests now.
+        """
+        client = self._client
+        if client is None or not needs_encryption(self.address):
+            return True
+        if client in _ENCRYPTED_CLIENTS:
+            return True
+        if self._is_local_adapter(client):
+            next_attempt = _LOCAL_ENCRYPTION_NEXT_ATTEMPT.get(
+                self.address, 0.0)
+            if (not self._explicit_action
+                    and time.monotonic() < next_attempt):
+                self._encryption_blocked = True
+                _LOGGER.debug(
+                    "Link to %s is not encrypted and local-adapter "
+                    "re-testing is backing off; skipping protected "
+                    "reads this poll", self.address)
+                return False
+            return True
+        if client in _ELEVATED_CLIENTS:
+            self._encryption_blocked = True
+            return False
+        _LOGGER.debug(
+            "Encrypting the Bluetooth link to %s up front", self.address)
+        if await self._pair():
+            await self._ensure_services()
+            return True
+        self._encryption_blocked = True
+        return False
+
+    async def _pair(self) -> bool:
+        """Ask a proxy transport to encrypt the link. True when it did.
+
+        One request per connection while they work, progressively
+        fewer once they do not (reference backoff), plus a time gate
+        so a failing machine is not asked again on the very next
+        poll. Success clears the failure count; the needs-encryption
+        memory stays, because the next proxy connection starts plain.
+        """
+        client = self._client
+        if client is None or self._is_local_adapter(client):
+            return False
+        _ELEVATED_CLIENTS.add(client)
+        failures = _PAIR_FAILURES.get(self.address, 0)
+        if failures >= PAIR_QUIET_AFTER and failures % PAIR_RETRY_EVERY:
+            _PAIR_FAILURES[self.address] = failures + 1
+            _LOGGER.debug(
+                "Not asking %s to pair again yet, %d requests have failed",
+                self.address, failures)
+            return False
+        if (not self._explicit_action
+                and time.monotonic()
+                < _PAIR_NEXT_ATTEMPT.get(self.address, 0.0)):
+            _LOGGER.debug(
+                "Pairing %s is backing off after %d failed requests; "
+                "skipping this connection", self.address, failures)
+            return False
+        level = (logging.WARNING
+                 if failures == 0 or failures >= PAIR_QUIET_AFTER
+                 else logging.DEBUG)
+        try:
+            await asyncio.wait_for(client.pair(), BLE_PAIR_TIMEOUT)
+        except NotImplementedError:
+            self._record_pair_failure()
+            _LOGGER.log(
+                level,
+                "The Bluetooth proxy serving %s cannot pair. Set "
+                "'active: true' under bluetooth_proxy in the proxy "
+                "configuration and update its ESPHome firmware, then "
+                "restart Home Assistant. Protected reads stay "
+                "unknown until the link can be encrypted.",
+                self.address)
+            return False
+        except Exception as pair_err:  # noqa: BLE001
+            self._record_pair_failure()
+            _LOGGER.log(
+                level,
+                "Could not encrypt the Bluetooth link to %s (%s); "
+                "the machine will keep refusing protected reads "
+                "until the link is encrypted. Through an ESPHome "
+                "proxy this needs 'active: true' under "
+                "bluetooth_proxy. Pairing retries back off instead "
+                "of asking on every poll.",
+                self.address, pair_err or type(pair_err).__name__)
+            return False
+        _PAIR_FAILURES.pop(self.address, None)
+        _PAIR_NEXT_ATTEMPT.pop(self.address, None)
+        _ENCRYPTED_CLIENTS.add(client)
+        _LOGGER.info("Encrypted the Bluetooth link to %s", self.address)
+        return True
+
+    def _record_pair_failure(self) -> None:
+        failures = _PAIR_FAILURES.get(self.address, 0) + 1
+        _PAIR_FAILURES[self.address] = failures
+        delay = PAIR_BACKOFF_DELAYS[
+            min(failures - 1, len(PAIR_BACKOFF_DELAYS) - 1)]
+        _PAIR_NEXT_ATTEMPT[self.address] = time.monotonic() + delay
+
+    def _record_local_encryption_failure(self) -> None:
+        failures = _LOCAL_ENCRYPTION_FAILURES.get(self.address, 0) + 1
+        _LOCAL_ENCRYPTION_FAILURES[self.address] = failures
+        delay = LOCAL_ENCRYPTION_BACKOFF_DELAYS[
+            min(failures - 1, len(LOCAL_ENCRYPTION_BACKOFF_DELAYS) - 1)]
+        _LOCAL_ENCRYPTION_NEXT_ATTEMPT[self.address] = (
+            time.monotonic() + delay)
+
+    def _clear_local_encryption_failure(self) -> None:
+        _LOCAL_ENCRYPTION_FAILURES.pop(self.address, None)
+        _LOCAL_ENCRYPTION_NEXT_ATTEMPT.pop(self.address, None)
+
+    async def _handle_encryption_signal(self, err, source: str) -> bool:
+        """Pair after a plain-link refusal; True means retry the op.
+
+        Raises BleEncryptionError when the link stays plain, so the
+        caller stops instead of spending more GATT timeouts proving
+        the same thing on the CMID write and status read.
+        """
+        self._mark_needs_encryption(source)
+        if self._is_local_adapter():
+            self._record_local_encryption_failure()
+            self._encryption_blocked = True
+            _LOGGER.warning(
+                "Reading onboard status from %s timed out, so the "
+                "Bluetooth link is not encrypted. On a local adapter "
+                "pair the machine once from a terminal on the Home "
+                "Assistant host (bluetoothctl, agent NoInputNoOutput, "
+                "pair %s); the integration cannot pair through BlueZ "
+                "itself. Protected reads are skipped while this "
+                "backs off, so polls stay fast until then.",
+                self.address, self.address)
+            raise BleEncryptionError(
+                "Bluetooth link is not encrypted; pair the machine "
+                "once with bluetoothctl on the Home Assistant host"
+            ) from err
+        if self._client in _ENCRYPTED_CLIENTS:
+            raise err
+        if self._client in _ELEVATED_CLIENTS:
+            self._encryption_blocked = True
+            raise BleEncryptionError(
+                "Bluetooth link is still not encrypted after pairing"
+            ) from err
+        if await self._pair():
+            await self._ensure_services()
+            return True
+        self._encryption_blocked = True
+        raise BleEncryptionError(
+            "could not encrypt the Bluetooth link; through an ESPHome "
+            "proxy this needs 'active: true' under bluetooth_proxy"
+        ) from err
+
+    async def _op(self, coro_factory, *, signal_encryption: bool = False):
+        """Run a GATT op with timeout, encrypting the link if asked.
+
+        ATT 5/15 through a proxy always signals encryption. For the
+        protected auth/onboard/status operations the caller also sets
+        signal_encryption, because live logs show the same plain link
+        can instead leave the read unanswered (timeout) or refused
+        with a blank error and no ATT code at all. Only idempotent
+        auth/status operations opt in, so a brew command write is
+        never retried after a timeout.
+
+        Only through a Bluetooth proxy is pairing ours to ask for:
+        on a local adapter (BlueZ) the stack raises security itself
+        and a pair() request from here fails, so never ask there
+        (Nespresso Smart does the same); instead remember it, warn
+        with the bluetoothctl remedy, and back off.
         """
         try:
             return await asyncio.wait_for(coro_factory(), BLE_OP_TIMEOUT)
         except Exception as err:  # noqa: BLE001
-            if (
-                _att_code(err) not in (5, 15)
-                or self._paired_once
-                or getattr(self._client, "backend_id", None) == "bluez_dbus"
-            ):
+            if _is_service_discovery_error(err):
+                if await self._recover_service_discovery():
+                    return await asyncio.wait_for(
+                        coro_factory(), BLE_OP_TIMEOUT)
+                raise BleUnavailable(
+                    "Bluetooth service discovery did not complete; "
+                    "reconnect and try again") from err
+            if _att_code(err) in ATT_NEEDS_ENCRYPTION:
+                if self._is_local_adapter():
+                    raise
+                if await self._handle_encryption_signal(
+                        err, "ATT error"):
+                    return await asyncio.wait_for(
+                        coro_factory(), BLE_OP_TIMEOUT)
                 raise
-            self._paired_once = True
-            try:
-                await asyncio.wait_for(self._client.pair(), BLE_PAIR_TIMEOUT)
-            except Exception as pair_err:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Could not encrypt the Bluetooth link to %s (%s); "
-                    "the machine will keep refusing protected reads "
-                    "until the link is encrypted. Through an ESPHome "
-                    "proxy this needs 'active: true' under "
-                    "bluetooth_proxy.",
-                    self.address, pair_err,
-                )
-                raise err from pair_err
-            return await asyncio.wait_for(coro_factory(), BLE_OP_TIMEOUT)
+            if signal_encryption and (
+                isinstance(err, TimeoutError)
+                or (str(err).strip() == ""
+                    and getattr(self._client, "is_connected", False))
+            ):
+                source = ("onboard/status timeout"
+                          if isinstance(err, TimeoutError)
+                          else "blank protected-read refusal")
+                if await self._handle_encryption_signal(err, source):
+                    return await asyncio.wait_for(
+                        coro_factory(), BLE_OP_TIMEOUT)
+            raise
 
-    async def _read(self, char: str) -> bytes:
-        return bytes(await self._op(lambda: self._client.read_gatt_char(char)))
+    async def _read(self, char: str, *,
+                    signal_encryption: bool = False) -> bytes:
+        return bytes(await self._op(
+            lambda: self._client.read_gatt_char(char),
+            signal_encryption=signal_encryption))
 
     async def _read_optional(self, char: str) -> bytes | None:
         try:
@@ -611,10 +961,11 @@ class NespressoBleClient:
             _LOGGER.debug("Optional read %s failed: %s", char, err)
             return None
 
-    async def _write(self, char: str, data: bytes) -> None:
+    async def _write(self, char: str, data: bytes, *,
+                     signal_encryption: bool = False) -> None:
         await self._op(
-            lambda: self._client.write_gatt_char(char, data, response=True)
-        )
+            lambda: self._client.write_gatt_char(char, data, response=True),
+            signal_encryption=signal_encryption)
 
     # -- auth -----------------------------------------------------------
     async def _authenticate(self) -> bool:
@@ -628,13 +979,22 @@ class NespressoBleClient:
         with a warning naming the pairing state, like Nespresso
         Smart, so the caller can still try the status read.
         """
+        # Encrypt first on a machine known to want it, before any
+        # protected onboard/CMID/status operation spends a timeout
+        # rediscovering that. False here means the link is plain and
+        # pairing failed or is backing off: stop fast.
+        if not await self._prepare_link():
+            return False
         if not self.auth_token:
             return False
         chars = CHARS[self.family]
         if self.family == FAMILY_VMINI:
             token = self.auth_token.encode()[:36].ljust(36, b"\x00")
             try:
-                await self._write(chars["auth"], token)
+                await self._write(chars["auth"], token,
+                                  signal_encryption=True)
+            except BleEncryptionError:
+                return False
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning(
                     "VMini machine-token write to %s failed: %s",
@@ -643,9 +1003,12 @@ class NespressoBleClient:
                 return False
             return True
         auth_bytes = binascii.unhexlify(self.auth_token)
-        state = await self._onboard_state()
-        if state in CMID_UNPAIRED:
-            state = await self._onboard(chars, auth_bytes, state)
+        try:
+            state = await self._onboard_state()
+            if state in CMID_UNPAIRED:
+                state = await self._onboard(chars, auth_bytes, state)
+        except BleEncryptionError:
+            return False
             if not getattr(self._client, "is_connected", True):
                 return False
         # Final CMID write + verify, even if onboarding did not take
@@ -655,7 +1018,10 @@ class NespressoBleClient:
         # .10 a refused TX write aborted auth before any CMID write,
         # so such a machine could never pair.)
         try:
-            await self._write(chars["auth"], auth_bytes)
+            await self._write(chars["auth"], auth_bytes,
+                              signal_encryption=True)
+        except BleEncryptionError:
+            return False
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
                 "Auth token (CMID) write to %s failed: %s",
@@ -663,10 +1029,14 @@ class NespressoBleClient:
             )
             return False
         try:
-            await self._read(chars["status"])  # verify protected read works
+            await self._read(chars["status"],
+                             signal_encryption=True)  # verify
+        except BleEncryptionError:
+            return False
         except Exception as err:  # noqa: BLE001
             self._warn_refused(state, err)
             return False
+        self._clear_local_encryption_failure()
         _LOGGER.debug("Auth succeeded for %s", self.address)
         return True
 
@@ -787,8 +1157,11 @@ class NespressoBleClient:
             tx_acknowledged = True  # option off: CMID write only
         try:
             if self.send_tx_level:
-                await self._write(chars["pair"], bytes([1]))
+                await self._write(chars["pair"], bytes([1]),
+                                  signal_encryption=True)
             tx_acknowledged = True
+        except BleEncryptionError:
+            raise
         except Exception as err:  # noqa: BLE001
             # Abandon this attempt, not auth altogether: the caller
             # still writes the CMID once more after onboarding.
@@ -797,7 +1170,10 @@ class NespressoBleClient:
             )
             return state, False
         try:
-            await self._write(chars["auth"], auth_bytes)
+            await self._write(chars["auth"], auth_bytes,
+                              signal_encryption=True)
+        except BleEncryptionError:
+            raise
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
                 "Onboarding auth token write to %s failed: %s",
@@ -816,17 +1192,23 @@ class NespressoBleClient:
 
     async def _onboard_state(self) -> int | None:
         try:
-            raw = await self._read(CHARS[self.family]["onboard"])
+            raw = await self._read(CHARS[self.family]["onboard"],
+                                   signal_encryption=True)
+        except BleEncryptionError:
+            # Plain link proved and could not be encrypted (or is
+            # backing off). Propagate so auth stops here instead of
+            # spending CMID/status timeouts on the same plain link,
+            # which is what made live polls take ~65 seconds.
+            raise
         except TimeoutError:
+            # Reached only when the link already encrypted (or the
+            # timeout was not treated as an encryption signal): the
+            # plain-link timeout is handled in _op, which pairs
+            # through a proxy or warns/back off on a local adapter.
             _LOGGER.warning(
-                "Reading onboard status from %s timed out, so the "
-                "Bluetooth link is probably not encrypted. On a "
-                "local adapter, pair the machine once from a "
-                "terminal on the Home Assistant host (bluetoothctl, "
-                "agent NoInputNoOutput, pair %s); through an "
-                "ESPHome Bluetooth proxy, check 'active: true' "
-                "under bluetooth_proxy instead.",
-                self.address, self.address,
+                "Reading onboard status from %s timed out; check it "
+                "is powered on, awake and in Bluetooth range.",
+                self.address,
             )
             return None
         except Exception as err:  # noqa: BLE001
@@ -837,6 +1219,7 @@ class NespressoBleClient:
             return None
         if not raw:
             return None
+        self._clear_local_encryption_failure()
         _LOGGER.debug(
             "Onboard status for %s: %s",
             self.address, CMID_STATE_NAMES.get(raw[0], raw[0]),
@@ -853,7 +1236,11 @@ class NespressoBleClient:
         same-connection retry cannot.
         """
         status = await self._connect_and_read()
-        if not status.auth_required:
+        if not status.auth_required or status.encryption_required:
+            # No same-poll reconnect when encryption failed or is
+            # backing off: it would only repeat the pair request /
+            # plain-link timeouts. The next poll (or an explicit
+            # action) is the retry, after backoff.
             return status
         _LOGGER.info(
             "Auth failed for %s, reconnecting for one retry",
@@ -865,7 +1252,8 @@ class NespressoBleClient:
             return status
 
     async def _connect_and_read(self) -> BleStatus:
-        self._paired_once = False
+        self._encryption_blocked = False
+        self._explicit_action = False
         if not (self.persistent and self._client is not None
                 and getattr(self._client, "is_connected", False)):
             try:
@@ -892,17 +1280,28 @@ class NespressoBleClient:
             )
             auth_ok = False
 
+        if self._encryption_blocked:
+            status.auth_required = True
+            status.encryption_required = True
+            return status
+
         if self.family == FAMILY_VMINI:
             await self._read_vmini(status, chars)
             if status.machine_state is None:
                 status.auth_required = True
+                status.encryption_required = self._encryption_blocked
             return status
 
         # Try the status read even when auth reported failure, like
         # Nespresso Smart: a refused verify can be transient, and
         # this read is the one that decides whether fields populate.
         try:
-            raw_status = await self._read(chars["status"])
+            raw_status = await self._read(chars["status"],
+                                          signal_encryption=True)
+        except BleEncryptionError:
+            status.auth_required = True
+            status.encryption_required = True
+            return status
         except Exception as err:  # noqa: BLE001
             if auth_ok:
                 _LOGGER.warning(
@@ -1045,7 +1444,10 @@ class NespressoBleClient:
 
     # -- explicit user actions (never called automatically) -------------
     async def _session(self, action):
-        self._paired_once = False
+        self._encryption_blocked = False
+        # A person just pressed/ran this: pairing backoff for polls
+        # must not make the action fail without even trying.
+        self._explicit_action = True
         if self.persistent and self._client is not None and getattr(
                 self._client, "is_connected", False):
             pass  # reuse the persistent link
@@ -1065,6 +1467,15 @@ class NespressoBleClient:
                     "from your Nespresso account in the integration setup"
                 ) from err
             if not auth_ok:
+                if self._encryption_blocked:
+                    raise BleEncryptionError(
+                        "Bluetooth link is not encrypted, so the "
+                        "machine refuses protected operations; through "
+                        "an ESPHome proxy set 'active: true' under "
+                        "bluetooth_proxy, on a local adapter pair the "
+                        "machine once with bluetoothctl on the Home "
+                        "Assistant host"
+                    )
                 raise BleAuthError(
                     "auth token needed or wrong; paste the pairing key "
                     "from your Nespresso account in the integration setup"

@@ -59,6 +59,23 @@ def _install_ha_stubs():
 
     bluetooth.async_ble_device_from_address = async_ble_device_from_address
     components.bluetooth = bluetooth
+    storage = types.ModuleType("homeassistant.helpers.storage")
+
+    class _Store:
+        stored = {}
+        saved = None
+
+        def __init__(self, hass, version, key):
+            self.key = key
+
+        async def async_load(self):
+            return dict(_Store.stored)
+
+        def async_delay_save(self, data_fn, delay):
+            _Store.saved = data_fn()
+
+    storage.Store = _Store
+    helpers.storage = storage
     ha.core = core
     ha.helpers = helpers
     ha.components = components
@@ -69,6 +86,7 @@ def _install_ha_stubs():
         "homeassistant.helpers.update_coordinator": update_coordinator,
         "homeassistant.components": components,
         "homeassistant.components.bluetooth": bluetooth,
+        "homeassistant.helpers.storage": storage,
     })
 
 
@@ -95,11 +113,12 @@ class _FakeBleClient:
     instances = []
 
     def __init__(self, address, family, auth_token=None,
-                 device_provider=None):
+                 device_provider=None, encryption_learned_callback=None):
         self.address = address
         self.family = family
         self.auth_token = auth_token
         self.device_provider = device_provider
+        self.encryption_learned_callback = encryption_learned_callback
         _FakeBleClient.instances.append(self)
 
     async def async_status(self):
@@ -159,6 +178,7 @@ def test_client_factory_passes_device_provider():
         assert client.address == ADDRESS
         assert client.family == "vertuo_next"
         assert client.device_provider is not None
+        assert client.encryption_learned_callback is not None
         # The provider is the coordinator's HA Bluetooth lookup and
         # returns the connectable device for this address.
         assert client.device_provider() is FAKE_DEVICE
@@ -257,3 +277,30 @@ def test_action_session_connects_through_fake_provider():
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = mod
+
+
+def test_encryption_memory_persists_with_counters():
+    """needs_encryption survives restart via the counters Store."""
+    storage = sys.modules["homeassistant.helpers.storage"]
+    coord = _coordinator()
+    ble.forget_encryption(ADDRESS)
+    storage.Store.stored = {
+        "brew_total": 1, "brews_since_descaling": 1,
+        "last_descaling": 1.0, "machine_state": "ready",
+        "needs_encryption": True, "encryption_address": ADDRESS,
+    }
+    storage.Store.saved = None
+    try:
+        asyncio.run(coord.async_load_counters())
+        assert ble.needs_encryption(ADDRESS) is True
+        coord._save_counters()
+        assert storage.Store.saved["needs_encryption"] is True
+        assert storage.Store.saved["encryption_address"] == ADDRESS
+
+        # A different machine under this entry does not inherit it.
+        ble.forget_encryption(ADDRESS)
+        storage.Store.stored["encryption_address"] = "AA:BB:CC:DD:EE:99"
+        asyncio.run(coord.async_load_counters())
+        assert ble.needs_encryption(ADDRESS) is False
+    finally:
+        ble.forget_encryption(ADDRESS)
