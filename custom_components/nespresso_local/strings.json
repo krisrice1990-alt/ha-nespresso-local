@@ -1,1 +1,26 @@
-{"config":{"abort":{"already_configured":"This machine is already configured"},"error":{"host_required":"Host is required"},"step":{"user":{"data":{"host":"Host / IP address"},"description":"Enter the machine IP address or hostname on your local network.","title":"Nespresso Local WiFi"}}}}
+{
+  "config": {
+    "abort": {
+      "already_configured": "This machine is already configured"
+    },
+    "error": {
+      "host_required": "Host is required"
+    },
+    "step": {
+      "pick": {
+        "title": "Pick your Nespresso machine",
+        "description": "Found these devices on your network. Pick the Nespresso machine (wake it up first if it is not listed).",
+        "data": {
+          "host": "Device"
+        }
+      },
+      "manual": {
+        "title": "Nespresso Local WiFi",
+        "description": "Could not find it automatically. Wake the machine and try again, or enter its IP address or hostname.",
+        "data": {
+          "host": "Host / IP address"
+        }
+      }
+    }
+  }
+}

@@ -5,7 +5,7 @@ No local protocol has been verified on real hardware yet, and deployment
 to a household Home Assistant is pending approval.**
 
 ## What it does now
-- Manual host/IP setup in the config flow, duplicate prevention by host.
+- Automatic LAN discovery in the config flow (scans Home Assistant's network, no IP entry needed; manual IP only as fallback), duplicate prevention by host.
 - Polls the machine on the LAN (common TCP ports) every 60 seconds.
 - Binary sensor: reachable on LAN. Sensor: open LAN ports.
 - Handles unavailable-at-startup, sleep/reconnect, reload/unload.
@@ -41,7 +41,8 @@ Home Assistant 2026.11+ renamed the community store to the **Marketplace**
    (connect GitHub in the Marketplace if it asks — needed for custom repos)
 3. Install **Nespresso Smart Local WiFi**, restart Home Assistant
 4. Settings -> Devices & services -> Add integration ->
-   "Nespresso Smart Local WiFi", enter the machine IP/hostname
+   "Nespresso Smart Local WiFi" — it scans your network and finds the
+   machine automatically (wake the machine first). No IP entry needed.
 
 ## Modelled on Nespresso Smart v2026.12.2
 Per owner instruction, this build follows renaudallard/homeassistant_nespresso_smart
