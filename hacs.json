@@ -1,1 +1,4 @@
-{"name":"Nespresso Local WiFi (prototype)","render_readme":true}
+{
+  "name": "Nespresso Smart Local WiFi",
+  "render_readme": true
+}

@@ -4,11 +4,14 @@
   "categories": [
     "appliances_cleaning.cooking"
   ],
-  "codeowners": [],
+  "codeowners": [
+    "@krisrice1990-alt"
+  ],
   "config_flow": true,
-  "documentation": "https://example.invalid/ha-nespresso-local",
+  "documentation": "https://github.com/krisrice1990-alt/ha-nespresso-local",
   "integration_type": "device",
   "iot_class": "local_polling",
   "requirements": [],
-  "version": "2026.12.2-local.1"
+  "version": "2026.12.2-local.1",
+  "issue_tracker": "https://github.com/krisrice1990-alt/ha-nespresso-local/issues"
 }
