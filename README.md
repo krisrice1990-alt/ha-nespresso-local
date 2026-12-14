@@ -32,10 +32,16 @@ send back the output, model/product code, and firmware. If a local service
 answers, the client grows a real protocol parser; then prove local operation
 with Bluetooth unavailable and internet unavailable on an isolated network.
 
-## Install (test HA only, not household HA without approval)
-Copy `custom_components/nespresso_local` into your HA `config/custom_components/`,
-restart, then Settings -> Devices & services -> Add integration ->
-"Nespresso Local WiFi (prototype)", enter the machine IP/hostname.
+## Install via the Home Assistant Marketplace
+Home Assistant 2026.11+ renamed the community store to the **Marketplace**
+(Settings -> Marketplace). This repo is set up for it.
+
+1. Settings -> Marketplace -> **Add from link**
+2. Paste `https://github.com/krisrice1990-alt/ha-nespresso-local`
+   (connect GitHub in the Marketplace if it asks — needed for custom repos)
+3. Install **Nespresso Smart Local WiFi**, restart Home Assistant
+4. Settings -> Devices & services -> Add integration ->
+   "Nespresso Smart Local WiFi", enter the machine IP/hostname
 
 ## Modelled on Nespresso Smart v2026.12.2
 Per owner instruction, this build follows renaudallard/homeassistant_nespresso_smart
