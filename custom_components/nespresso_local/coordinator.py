@@ -1,12 +1,14 @@
 """Coordinator modelled on Nespresso Smart v2026.12.2.
 
-Bluetooth is the transport, like Nespresso Smart: one read-only BLE
-session per poll. Entries created by LAN/manual setup keep the LAN probe.
+Bluetooth is the transport, like Nespresso Smart: one BLE session per
+poll, plus one per explicit brew/settings action. Entries created by
+LAN/manual setup keep the LAN probe.
 Unknown stays unknown: a sleeping or out-of-range machine reports
 reachable=False with status fields None, never fake-healthy.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 
@@ -41,6 +43,11 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         )
         self._auth_token = entry_data.get(CONF_AUTH_TOKEN)
         self._warned_auth = False
+        # Brew choices set by the select entities, used by the brew button
+        # (same arrangement as Nespresso Smart).
+        self.brew_type = "espresso"
+        self.brew_temperature = "medium"
+        self._ble_lock = asyncio.Lock()  # one BLE session at a time
 
     def _ble_device(self):
         from homeassistant.components import bluetooth
@@ -51,7 +58,8 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
 
     async def _async_update_data(self) -> NespressoMachineData:
         if self.address:
-            return await self._async_ble_update()
+            async with self._ble_lock:
+                return await self._async_ble_update()
         status = await NespressoLocalClient(self.host).async_status()
         return self._to_data(status)
 
@@ -106,3 +114,38 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             wifi_ip=getattr(status, "wifi_ip", None),
             auth_required=getattr(status, "auth_required", False),
         )
+
+
+    # -- explicit user actions (button/select/number only) --------------
+    def _client(self) -> NespressoBleClient:
+        if not self.address:
+            raise BleUnavailable("no Bluetooth address for this entry")
+        return NespressoBleClient(
+            self.address, self.family,
+            auth_token=self._auth_token, device_provider=self._ble_device,
+        )
+
+    async def async_brew(self):
+        """Brew with the selected type/temperature. Button press only."""
+        async with self._ble_lock:
+            result = await self._client().async_brew(
+                self.brew_type, self.brew_temperature)
+        await self.async_request_refresh()
+        return result
+
+    async def async_set_water_hardness(self, level: int):
+        async with self._ble_lock:
+            readback = await self._client().async_set_water_hardness(level)
+        await self.async_request_refresh()
+        return readback
+
+    async def async_set_caps_counter(self, value: int):
+        async with self._ble_lock:
+            readback = await self._client().async_set_caps_counter(value)
+        await self.async_request_refresh()
+        return readback
+
+    async def async_write_raw(self, char_key: str, data: bytes) -> None:
+        async with self._ble_lock:
+            await self._client().async_write_raw(char_key, data)
+        await self.async_request_refresh()

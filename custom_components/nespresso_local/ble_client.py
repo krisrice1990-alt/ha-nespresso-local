@@ -1,15 +1,16 @@
-"""Read-only Bluetooth client, connecting the Nespresso Smart way.
+"""Bluetooth client, connecting the Nespresso Smart way.
 
 Modelled on renaudallard/homeassistant_nespresso_smart v2026.12.2 and its
 docs/ble-protocol.md (byte layouts verified there against the official
 app). This is our own implementation, not a copy: discovery by advertised
 service UUID, connect through Home Assistant's Bluetooth stack (adapter or
 proxy), authenticate with a user-supplied CMID token if one is given, then
-read status/info/Wi-Fi characteristics. Nothing here brews, cleans,
-descales, or writes settings. The only writes ever sent are the auth
-token (CMID / machine token) and, when onboarding an unpaired machine
-with that user-supplied token, the TX-level pairing request the official
-app sends first.
+read status/info/Wi-Fi characteristics. Brew and settings writes happen
+only from explicit entity actions (button press / select / number set),
+never automatically or at startup; no cleaning/descaling commands. The
+only other writes are the auth token (CMID / machine token) and, when
+onboarding an unpaired machine with that user-supplied token, the
+TX-level pairing request the official app sends first.
 """
 from __future__ import annotations
 
@@ -53,6 +54,10 @@ CHARS: dict[str, dict[str, str]] = {
         "auth": "65243a41-0253-11e7-93ae-92361f002671",
         "onboard": "65243a51-0253-11e7-93ae-92361f002671",
         "pair": "65243a61-0253-11e7-93ae-92361f002671",
+        "recipe_selection": "65243a19-0253-11e7-93ae-92361f002671",
+        "language": "65243a1a-0253-11e7-93ae-92361f002671",
+        "command_req": "65243a42-0253-11e7-93ae-92361f002671",
+        "command_rsp": "65243a52-0253-11e7-93ae-92361f002671",
     },
     FAMILY_VERTUO_NEXT: {
         "status": "06aa3a12-f22a-11e3-9daa-0002a5d5c51b",
@@ -66,6 +71,8 @@ CHARS: dict[str, dict[str, str]] = {
         "iot_market": "06aa3a79-f22a-11e3-9daa-0002a5d5c51b",
         "caps_counter": "06aa3a15-f22a-11e3-9daa-0002a5d5c51b",
         "user_settings": "06aa3a44-f22a-11e3-9daa-0002a5d5c51b",
+        "command_req": "06aa3a42-f22a-11e3-9daa-0002a5d5c51b",
+        "command_rsp": "06aa3a52-f22a-11e3-9daa-0002a5d5c51b",
     },
     FAMILY_VMINI: {
         "serial": "96600102-526e-4676-a11a-af1eb848165b",
@@ -77,6 +84,7 @@ CHARS: dict[str, dict[str, str]] = {
         "wifi_mac": "e0f00205-5c88-455f-98ba-cfe7db1a7d1d",
         "shadow_header": "e0f00501-5c88-455f-98ba-cfe7db1a7d1d",
         "shadow_data": "e0f00502-5c88-455f-98ba-cfe7db1a7d1d",
+        "fota_command": "e0f00301-5c88-455f-98ba-cfe7db1a7d1d",
     },
 }
 
@@ -241,6 +249,91 @@ def parse_asset_versions(text: str | None) -> dict[str, str]:
     return versions
 
 
+# -- brew / settings encoders (ble-protocol.md) --------------------------
+# Brew types/temperatures are the Expert capture values Nespresso Smart
+# sends on Venus machines. Honest limit from ble-protocol.md: only an
+# Expert is known to brew with this frame; a Vertuo Next/Creatista on
+# fw 17.3 acknowledged it and stayed idle, and the Vertuo app has no BLE
+# brew command at all. The button is offered so the owner can try it on
+# the real machine; a refusal/no-answer is reported, never faked.
+BREW_TYPES = {"ristretto": 0, "espresso": 1, "lungo": 2,
+              "hot_water": 4, "americano": 5}
+BREW_TEMPERATURES = {"low": 1, "medium": 0, "high": 2}
+BARISTA_RECIPES = ["espresso", "lungo", "extra_lungo", "cappuccino",
+                   "latte_macchiato", "custom"]
+BARISTA_LANGUAGES = ["en", "fr", "de", "it", "es", "pt", "nl",
+                     "ja", "ko", "zh", "ru"]
+WATER_HARDNESS_MAX = 4
+CAPS_COUNTER_MAX = 0xFFFF
+COMMAND_FRAME_LEN = 19
+
+COMMAND_RESPONSE_CODES = {0x20: "ack", 0x24: "conditions_not_fulfilled",
+                          0x36: "out_of_range", 0xFF: "invalid"}
+COMMAND_REFUSAL_REASONS = {
+    1: "invalid_state", 2: "invalid_state", 3: "capsule_container_full",
+    4: "obstacle_detected", 5: "descaling_on", 6: "last_action_not_finished",
+    7: "not_abortable", 8: "slider_open", 9: "no_programmed_brew",
+    16: "pump_running", 17: "motor_running", 18: "slider_not_opened",
+}
+
+
+def build_command_frame(cmd_id: int, sub_cmd_id: int, data: bytes) -> bytes:
+    """CCommandReq: 3 header bytes + fixed 16-byte data array (19 total)."""
+    if len(data) > COMMAND_FRAME_LEN - 3:
+        raise ValueError("command payload too long")
+    frame = bytearray(COMMAND_FRAME_LEN)
+    frame[0], frame[1], frame[2] = cmd_id, sub_cmd_id, len(data)
+    frame[3:3 + len(data)] = data
+    return bytes(frame)
+
+
+def build_brew_command(brew_type: str, temperature: str) -> bytes:
+    """cmdID=3, subCmdID=5, data=[4,0,0,0,0,temp,brew_type]."""
+    if brew_type not in BREW_TYPES:
+        raise ValueError(f"unknown brew type {brew_type!r}")
+    if temperature not in BREW_TEMPERATURES:
+        raise ValueError(f"unknown temperature {temperature!r}")
+    return build_command_frame(
+        3, 5, bytes([4, 0, 0, 0, 0,
+                     BREW_TEMPERATURES[temperature], BREW_TYPES[brew_type]]))
+
+
+def parse_command_response(data: bytes) -> tuple[str, str | None]:
+    """Byte 3 = code, byte 4 = refusal reason (ble-protocol.md)."""
+    if len(data) < 4:
+        return "unknown", None
+    code = COMMAND_RESPONSE_CODES.get(data[3], "unknown")
+    if code != "conditions_not_fulfilled":
+        return code, None
+    reason = COMMAND_REFUSAL_REASONS.get(data[4]) if len(data) > 4 else None
+    return (code, reason) if reason else ("unknown", None)
+
+
+def build_water_hardness(level: int) -> bytes:
+    """App frame FF FF <level> FF: APO/standby fields left unset."""
+    if not 0 <= level <= WATER_HARDNESS_MAX:
+        raise ValueError(f"water hardness 0-{WATER_HARDNESS_MAX}, got {level}")
+    return bytes((0xFF, 0xFF, level, 0xFF))
+
+
+def parse_user_settings(data: bytes) -> dict:
+    if len(data) < 3:
+        raise ValueError("user settings needs >= 3 bytes")
+    return {"water_hardness": data[2]}
+
+
+def build_caps_counter(value: int) -> bytes:
+    if not 0 <= value <= CAPS_COUNTER_MAX:
+        raise ValueError(f"capsule counter 0-{CAPS_COUNTER_MAX}, got {value}")
+    return value.to_bytes(2, "big")
+
+
+def parse_caps_counter(data: bytes) -> int:
+    if len(data) < 2:
+        raise ValueError("capsule counter needs >= 2 bytes")
+    return _u16be(data, 0)
+
+
 @dataclass
 class BleStatus(MachineStatus):
     serial_number: str | None = None
@@ -248,6 +341,10 @@ class BleStatus(MachineStatus):
     caps_counter: int | None = None
     wifi_ip: str | None = None
     auth_required: bool = False
+
+
+class BleAuthError(Exception):
+    """Machine refused: auth token missing or wrong."""
 
 
 class BleUnavailable(Exception):
@@ -268,7 +365,7 @@ def _att_code(err: BaseException) -> int | None:
 
 
 class NespressoBleClient:
-    """One read-only BLE session per poll, like Nespresso Smart."""
+    """One BLE session per poll or explicit user action, like Nespresso Smart."""
 
     def __init__(self, address, family, auth_token=None, device_provider=None):
         self.address = address
@@ -492,3 +589,101 @@ class NespressoBleClient:
         for key, value in fields.items():
             if hasattr(status, key):
                 setattr(status, key, value)
+
+
+    # -- explicit user actions (never called automatically) -------------
+    async def _session(self, action):
+        self._paired_once = False
+        try:
+            self._client = await self._connect()
+        except BleUnavailable:
+            raise
+        except Exception as err:  # noqa: BLE001
+            raise BleUnavailable(str(err)) from err
+        try:
+            try:
+                await self._authenticate()
+            except Exception as err:  # noqa: BLE001
+                raise BleAuthError(
+                    "auth token needed or wrong; paste the pairing key "
+                    "from your Nespresso account in the integration setup"
+                ) from err
+            return await action()
+        finally:
+            try:
+                await self._client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def async_brew(self, brew_type: str, temperature: str):
+        """Send the brew command; return (code, reason) or (None, None).
+
+        Explicit button press only. Subscribes to CHAR_COMMAND_RSP first
+        (the machine only answers with a subscription, per protocol doc)
+        and waits briefly for the answer.
+        """
+        if self.family != FAMILY_VERTUO_NEXT:
+            raise BleUnavailable("brew command only documented for Venus family")
+        frame = build_brew_command(brew_type, temperature)
+        chars = CHARS[self.family]
+
+        async def action():
+            answer: asyncio.Future = asyncio.get_running_loop().create_future()
+
+            def on_notify(_sender, data):
+                if not answer.done() and len(data) >= 4 and any(data):
+                    answer.set_result(bytes(data))
+
+            subscribed = False
+            try:
+                await self._op(lambda: self._client.start_notify(
+                    chars["command_rsp"], on_notify))
+                subscribed = True
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Command response subscribe failed: %s", err)
+            try:
+                await self._write(chars["command_req"], frame)
+                try:
+                    rsp = await asyncio.wait_for(answer, 5.0)
+                except TimeoutError:
+                    return None, None  # acknowledged write, no answer
+                return parse_command_response(rsp)
+            finally:
+                if subscribed:
+                    try:
+                        await self._client.stop_notify(chars["command_rsp"])
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        return await self._session(action)
+
+    async def async_set_water_hardness(self, level: int) -> int | None:
+        """Write hardness the app way, then read back and return it."""
+        frame = build_water_hardness(level)
+        chars = CHARS[self.family]
+
+        async def action():
+            await self._write(chars["user_settings"], frame)
+            raw = await self._read_optional(chars["user_settings"])
+            if raw and len(raw) >= 3:
+                return parse_user_settings(raw)["water_hardness"]
+            return None
+
+        return await self._session(action)
+
+    async def async_set_caps_counter(self, value: int) -> int | None:
+        frame = build_caps_counter(value)
+        chars = CHARS[self.family]
+
+        async def action():
+            await self._write(chars["caps_counter"], frame)
+            raw = await self._read_optional(chars["caps_counter"])
+            return parse_caps_counter(raw) if raw and len(raw) >= 2 else None
+
+        return await self._session(action)
+
+    async def async_write_raw(self, char_key: str, data: bytes) -> None:
+        """Write one documented characteristic (Barista recipe/language,
+        VMini FOTA check). Explicit entity action only."""
+        char = CHARS[self.family][char_key]
+        await self._session(lambda: self._write(char, data))

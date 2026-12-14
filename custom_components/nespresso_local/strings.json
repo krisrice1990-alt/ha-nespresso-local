@@ -30,5 +30,49 @@
         }
       }
     }
+  },
+  "entity": {
+    "button": {
+      "brew": {
+        "name": "Brew"
+      },
+      "fota_check": {
+        "name": "Check for firmware update"
+      }
+    },
+    "select": {
+      "brew_type": {
+        "name": "Brew type",
+        "state": {
+          "ristretto": "Ristretto",
+          "espresso": "Espresso",
+          "lungo": "Lungo",
+          "hot_water": "Hot water",
+          "americano": "Americano"
+        }
+      },
+      "brew_temperature": {
+        "name": "Brew temperature",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "recipe": {
+        "name": "Recipe"
+      },
+      "language": {
+        "name": "Language"
+      }
+    },
+    "number": {
+      "water_hardness": {
+        "name": "Water hardness"
+      },
+      "caps_counter_setting": {
+        "name": "Capsule counter"
+      }
+    }
   }
 }

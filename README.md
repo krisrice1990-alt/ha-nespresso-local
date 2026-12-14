@@ -1,7 +1,6 @@
 # Nespresso Smart Local — Home Assistant prototype
 
-Built 2026-12-14 following the For Uncle handoff. **Read-only prototype,
-live verification pending.**
+Built 2026-12-14 following the For Uncle handoff. **Prototype, live verification pending.**
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
@@ -17,8 +16,25 @@ live verification pending.**
   and open ports only — no verified LAN protocol exists).
 - Handles unavailable-at-startup, sleep/reconnect, reload/unload.
   Unknown stays unknown, never fake-healthy.
-- No brewing, cleaning, or descaling. No writable settings. No cloud.
-  The only writes ever sent are a user-supplied auth token (see below).
+- **Brew + settings, the Nespresso Smart way** (owner request
+  2026-12-14): Brew button with brew-type (ristretto/espresso/lungo/
+  hot water/americano) and temperature (low/medium/high) selects on
+  Venus/Vertuo Next; water-hardness (0-4) and capsule-counter numbers
+  written with readback confirmation; Barista recipe/language selects;
+  VMini firmware-update-check button. Writes happen **only** when you
+  press/set them — never automatically, never at startup. No cleaning
+  or descaling commands, no cloud.
+- **Brew safety:** put a cup under the spout, fresh capsule in, lever
+  closed, water tank filled before pressing Brew. The button refuses
+  unless the machine reports `ready`, and one press = one brew.
+- **Honest brew limitation:** the brew frame is the Expert capture
+  Nespresso Smart sends. Only a Nespresso Expert is known to brew with
+  it; a Vertuo Next/Creatista on fw 17.3 acknowledged it and stayed
+  idle, and the Vertuo app has no Bluetooth brew command at all
+  (docs/ble-protocol.md in the reference). If your machine takes the
+  command and does nothing, that is this limitation, not a setup error.
+  There is also no documented stop/cancel, power-save/auto-off, or
+  cup-volume setting, so none is offered.
 
 ## Auth token
 Protected Bluetooth reads need the CMID token the machine holds. If the
@@ -43,7 +59,9 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 | BLE status/info/Wi-Fi parsing | Built, synthetic tests pass | tests/test_ble_parsing.py |
 | Live machine read | Not yet verified | Needs live test below |
 | LAN reachability / open ports | Built, simulated tests pass | tests/test_client.py |
-| Writable settings / brewing | Not implemented | Read-only by design |
+| Brew button + type/temperature selects | Built, synthetic tests pass | Expert frame; Vertuo brew unproven, see limitation |
+| Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
+| Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
 ## Next test
 1. Update in the Marketplace, restart Home Assistant.
@@ -53,6 +71,11 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 4. Confirm, pasting the pairing key if you have it.
 5. Check the entities: machine state, water, firmware, Wi-Fi status.
    Send back what they show, or the log lines if auth is refused.
+6. Brew test: cup under spout, fresh capsule, lever closed, machine
+   `ready`. Pick brew type/temperature, press **Brew** once. Report
+   whether it brewed, refused (exact message), or did nothing.
+7. Settings test: change **Water hardness** by one level and confirm
+   it stays at the new value after a refresh (readback).
 
 ## Install via the Home Assistant Marketplace
 Home Assistant 2026.11+ renamed the community store to the **Marketplace**
@@ -72,7 +95,6 @@ instruction/template: same integration structure (coordinator, entity
 base, models, diagnostics, sensor/binary_sensor descriptions with the
 same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
-own read-only implementation, not copied code. Changes: domain
+own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.7`, writable platforms (brew button, recipe/temperature
-selects, water-hardness/capsule numbers) omitted — read-only by design.
+`2026.12.2-local.8`.

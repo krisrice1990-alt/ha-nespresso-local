@@ -111,3 +111,54 @@ def test_vmini_shadow():
 def test_asset_versions():
     v = ble.parse_asset_versions("fmw-main,4.5.3,1.1.0;fmw-connectivity,3.18.0,2.0.0")
     assert v == {"fmw-main": "4.5.3", "fmw-connectivity": "3.18.0"}
+
+
+def test_brew_command_frame():
+    frame = ble.build_brew_command("espresso", "medium")
+    assert len(frame) == 19
+    assert frame[:10] == bytes([3, 5, 7, 4, 0, 0, 0, 0, 0, 1])
+    assert frame[10:] == bytes(9)
+    # temperature low=1 high=2; lungo=2, hot_water=4, americano=5
+    assert ble.build_brew_command("lungo", "high")[8:10] == bytes([2, 2])
+    assert ble.build_brew_command("hot_water", "low")[8:10] == bytes([1, 4])
+    assert ble.build_brew_command("americano", "medium")[9] == 5
+    for bad in (("nope", "medium"), ("espresso", "warm")):
+        try:
+            ble.build_brew_command(*bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+
+
+def test_command_response_codes():
+    assert ble.parse_command_response(bytes.fromhex("83050120") + bytes(16)) == ("ack", None)
+    assert ble.parse_command_response(bytes([0x83, 5, 2, 0x24, 18])) == (
+        "conditions_not_fulfilled", "slider_not_opened")
+    assert ble.parse_command_response(bytes([0x83, 5, 1, 0x36])) == ("out_of_range", None)
+    assert ble.parse_command_response(bytes([0x83, 5, 1, 0xFF])) == ("invalid", None)
+    assert ble.parse_command_response(b"\x83\x05") == ("unknown", None)
+    assert ble.parse_command_response(bytes(19)) == ("unknown", None)
+
+
+def test_water_hardness_encode_decode():
+    assert ble.build_water_hardness(0) == bytes([0xFF, 0xFF, 0, 0xFF])
+    assert ble.build_water_hardness(4) == bytes([0xFF, 0xFF, 4, 0xFF])
+    assert ble.parse_user_settings(bytes([0xFF, 0xFF, 3, 0xFF])) == {"water_hardness": 3}
+    for bad in (-1, 5):
+        try:
+            ble.build_water_hardness(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+
+
+def test_caps_counter_encode_decode():
+    assert ble.build_caps_counter(0) == b"\x00\x00"
+    assert ble.build_caps_counter(0x1234) == b"\x12\x34"
+    assert ble.parse_caps_counter(b"\x12\x34") == 0x1234
+    assert ble.parse_caps_counter(ble.build_caps_counter(65535)) == 65535
+    try:
+        ble.build_caps_counter(65536)
+        raise AssertionError("overflow")
+    except ValueError:
+        pass
