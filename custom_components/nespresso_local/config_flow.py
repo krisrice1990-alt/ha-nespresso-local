@@ -112,17 +112,26 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             from homeassistant.components import bluetooth
         except ImportError:
             return None
-        for info in bluetooth.async_discovered_service_info(self.hass):
-            uuids = {u.lower() for u in (info.service_uuids or [])}
-            if not uuids & BLE_SERVICE_UUIDS:
-                continue
-            ip = await self._ble_read_wifi_ip(info.device)
-            if ip:
-                return ip
-            # Found the machine but could not read its IP; still use
-            # Bluetooth identity so setup completes and LAN polling
-            # can be pointed at it once known.
-            return info.address
+        # Wait for an advertisement: the machine only advertises while
+        # awake, and a single instant check misses it. connectable=False
+        # so Bluetooth proxies count too (same as Nespresso Smart).
+        import asyncio
+
+        for _ in range(30):
+            for info in bluetooth.async_discovered_service_info(
+                self.hass, connectable=False
+            ):
+                uuids = {u.lower() for u in (info.service_uuids or [])}
+                name = (info.name or "").lower()
+                if not (uuids & BLE_SERVICE_UUIDS) and not any(
+                    h in name for h in ("nespresso", "vertuo")
+                ):
+                    continue
+                ip = await self._ble_read_wifi_ip(info.device)
+                if ip:
+                    return ip
+                return info.address
+            await asyncio.sleep(1)
         return None
 
     async def _ble_read_wifi_ip(self, device) -> str | None:
