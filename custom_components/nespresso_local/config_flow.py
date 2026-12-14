@@ -18,15 +18,59 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST as HA_CONF_HOST
 from homeassistant.helpers import selector
 
-from .ble_client import FAMILY_NAMES, family_from_service_uuids, normalize_auth_token, resolve_auth_token
+from .ble_client import (
+    FAMILY_NAMES,
+    FAMILY_VERTUO_NEXT,
+    family_from_service_uuids,
+    normalize_auth_token,
+    resolve_auth_token,
+)
 from .client import DiscoveredMachine, async_discover
-from .const import CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_FAMILY, CONF_NAME, DOMAIN
+from .const import (
+    CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_DESCALING_CAPSULES,
+    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_FORCE_BREW_BUTTON, CONF_NAME,
+    CONF_PERSISTENT_CONNECTION, CONF_SCAN_INTERVAL, CONF_SEND_TX_LEVEL,
+    DEFAULT_DESCALING_CAPSULES, DEFAULT_DESCALING_DAYS,
+    DEFAULT_SCAN_INTERVAL, DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
+class NespressoOptionsFlow(config_entries.OptionsFlow):
+    """Options matching Nespresso Smart's."""
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        opts = self.config_entry.options
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({
+                vol.Required(CONF_SCAN_INTERVAL, default=opts.get(
+                    CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)):
+                    vol.All(vol.Coerce(int), vol.Range(min=10, max=600)),
+                vol.Required(CONF_PERSISTENT_CONNECTION, default=opts.get(
+                    CONF_PERSISTENT_CONNECTION, False)): bool,
+                vol.Required(CONF_SEND_TX_LEVEL, default=opts.get(
+                    CONF_SEND_TX_LEVEL, True)): bool,
+                vol.Required(CONF_DESCALING_CAPSULES, default=opts.get(
+                    CONF_DESCALING_CAPSULES, DEFAULT_DESCALING_CAPSULES)):
+                    vol.All(vol.Coerce(int), vol.Range(min=1, max=10000)),
+                vol.Required(CONF_DESCALING_DAYS, default=opts.get(
+                    CONF_DESCALING_DAYS, DEFAULT_DESCALING_DAYS)):
+                    vol.All(vol.Coerce(int), vol.Range(min=1, max=3650)),
+                vol.Required(CONF_FORCE_BREW_BUTTON, default=opts.get(
+                    CONF_FORCE_BREW_BUTTON, False)): bool,
+            }))
+
+
 class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(config_entry):
+        return NespressoOptionsFlow()
 
     def __init__(self) -> None:
         self._found: list[DiscoveredMachine] = []
@@ -70,7 +114,10 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 data = {
                     CONF_ADDRESS: self._ble_address,
-                    CONF_FAMILY: self._ble_family,
+                    # Name-only discovery (no service UUID):
+                    # default Venus, as Nespresso Smart does,
+                    # matching the BLE client's own default.
+                    CONF_FAMILY: self._ble_family or FAMILY_VERTUO_NEXT,
                     CONF_NAME: self._ble_name,
                     CONF_AUTH_TOKEN: auth,
                 }
@@ -110,14 +157,20 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _wait_for_bluetooth(self):
-        """Wait up to 30s for a Nespresso advertisement; proxies count."""
+        """Wait up to 30s for a Nespresso advertisement.
+
+        Connectable only: the coordinator connects with
+        connectable=True, so an entry created from a machine only a
+        non-connectable scanner can see would never answer and every
+        sensor would stay unknown. Connectable proxies count.
+        """
         try:
             from homeassistant.components import bluetooth
         except ImportError:
             return None
         for _ in range(30):
             for info in bluetooth.async_discovered_service_info(
-                self.hass, connectable=False
+                self.hass, connectable=True
             ):
                 family = family_from_service_uuids(info.service_uuids)
                 name = (info.name or "").lower()

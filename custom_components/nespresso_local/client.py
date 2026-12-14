@@ -41,6 +41,20 @@ class MachineStatus:
     wifi_ssid: str | None = None
     iot_market_name: str | None = None
     error_code: int | None = None
+    error_list_code: int | None = None
+    profile_version: str | None = None
+    bootloader_version: str | None = None
+    bluetooth_version: str | None = None
+    recipe_db_version: str | None = None
+    recipe_count: int | None = None
+    milk_unit_state: str | None = None
+    milk_frother_running: bool | None = None
+    led_signaling: bool | None = None
+    induction_heating: bool | None = None
+    shadow_data: str | None = None
+    fota_status: str | None = None
+    fota_progress: int | None = None
+    error_code_text: str | None = None
 
 
 class NespressoLocalClient:

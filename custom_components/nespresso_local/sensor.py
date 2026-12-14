@@ -1,45 +1,110 @@
-"""Sensors modelled on Nespresso Smart v2026.12.2 (same keys).
+"""Sensors modelled on Nespresso Smart (same keys, family-gated).
 
-Values stay unknown until a verified LAN protocol fills them.
+Counter sensors (brew_total etc.) live on the coordinator, counted
+from state transitions, like Nespresso Smart. Unknown stays unknown.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import (
+    SensorDeviceClass, SensorEntity, SensorEntityDescription, SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN
 from .entity import NespressoEntity
+from .timer_sensor import NespressoBrewingDuration
+
+ALL = frozenset({"barista", "vertuo_next", "vmini"})
+BV = frozenset({"barista", "vertuo_next"})
+V = frozenset({"vertuo_next"})
+VM = frozenset({"vmini"})
+B = frozenset({"barista"})
+COUNTER_FAMILIES = frozenset({"vertuo_next", "vmini"})
 
 
 @dataclass(frozen=True, kw_only=True)
 class NespressoSensorDescription(SensorEntityDescription):
-    pass
+    families: frozenset = ALL
+    milk_only: bool = False
 
 
-SENSOR_DESCRIPTIONS: tuple[NespressoSensorDescription, ...] = (
-    NespressoSensorDescription(key="machine_state", translation_key="machine_state", name="Machine state"),
-    NespressoSensorDescription(key="firmware_version", translation_key="firmware_version", name="Firmware version"),
-    NespressoSensorDescription(key="hardware_version", translation_key="hardware_version", name="Hardware version"),
-    NespressoSensorDescription(key="connectivity_fw_version", translation_key="connectivity_fw_version", name="Connectivity firmware"),
-    NespressoSensorDescription(key="error_code", translation_key="error_code", name="Error code"),
-    NespressoSensorDescription(key="wifi_status", translation_key="wifi_status", name="Wi-Fi status"),
-    NespressoSensorDescription(key="wifi_ssid", translation_key="wifi_ssid", name="Wi-Fi SSID"),
-    NespressoSensorDescription(key="iot_market_name", translation_key="iot_market_name", name="IoT market"),
-    NespressoSensorDescription(key="open_ports", translation_key="open_ports", name="Open LAN ports"),
+def _d(key, name, families=ALL, **kw):
+    return NespressoSensorDescription(
+        key=key, translation_key=key, name=name, families=families, **kw)
+
+
+DIAG = EntityCategory.DIAGNOSTIC
+SENSOR_DESCRIPTIONS = (
+    _d("machine_state", "Machine state", BV, icon="mdi:coffee-maker"),
+    _d("machine_state", "Machine state", VM, icon="mdi:coffee-maker"),
+    _d("firmware_version", "Firmware version", ALL, icon="mdi:chip", entity_category=DIAG),
+    _d("hardware_version", "Hardware version", BV, icon="mdi:chip", entity_category=DIAG),
+    _d("recipe_count", "Recipe count", B, icon="mdi:book-open-variant", entity_category=DIAG),
+    _d("profile_version", "Profile version", BV, icon="mdi:information-outline", entity_category=DIAG),
+    _d("bootloader_version", "Bootloader version", BV, icon="mdi:chip", entity_category=DIAG),
+    _d("bluetooth_version", "Bluetooth version", B, icon="mdi:bluetooth", entity_category=DIAG),
+    _d("recipe_db_version", "Recipe database version", V, icon="mdi:database-outline", entity_category=DIAG),
+    _d("connectivity_fw_version", "Connectivity firmware", V, icon="mdi:wifi", entity_category=DIAG),
+    _d("error_code", "Error code", V, icon="mdi:alert-outline", entity_category=DIAG),
+    _d("error_list_code", "Error list code", V, icon="mdi:alert-outline", entity_category=DIAG),
+    _d("wifi_status", "Wi-Fi status", V, icon="mdi:wifi", entity_category=DIAG),
+    _d("wifi_ssid", "Wi-Fi SSID", V, icon="mdi:wifi-cog", entity_category=DIAG),
+    _d("iot_market_name", "IoT market", V, icon="mdi:earth", entity_category=DIAG),
+    _d("milk_unit_state", "Milk unit state", V, icon="mdi:blender", milk_only=True),
+    _d("shadow_data", "Shadow data", VM, icon="mdi:cloud-outline",
+       entity_category=DIAG, entity_registry_enabled_default=False),
+    _d("fota_status", "Firmware update status", VM, icon="mdi:cellphone-arrow-down", entity_category=DIAG),
+    _d("fota_progress", "Firmware update progress", VM, icon="mdi:progress-download", entity_category=DIAG),
+    _d("water_hardness", "Water hardness", VM, icon="mdi:water", entity_category=DIAG),
+    _d("error_code_text", "Error code", VM, icon="mdi:alert-circle-outline", entity_category=DIAG),
+    _d("open_ports", "Open LAN ports", ALL, entity_category=DIAG),
+)
+
+COUNTER_DESCRIPTIONS = (
+    _d("brew_total", "Brew total", COUNTER_FAMILIES, icon="mdi:coffee",
+       state_class=SensorStateClass.TOTAL_INCREASING),
+    _d("brews_since_descaling", "Brews since descaling", COUNTER_FAMILIES,
+       icon="mdi:coffee-outline", state_class=SensorStateClass.TOTAL_INCREASING),
+    _d("brews_until_descaling", "Brews until descaling", COUNTER_FAMILIES,
+       icon="mdi:coffee-off-outline"),
+    _d("days_until_descaling", "Days until descaling", COUNTER_FAMILIES,
+       icon="mdi:calendar-clock", native_unit_of_measurement="d"),
 )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+def _has_milk_unit(entry, coordinator) -> bool:
+    name = (entry.data.get("name") or entry.title or "").lower()
+    if "creatista" in name or "lattissima" in name:
+        return True
+    data = coordinator.data
+    return bool(data and data.milk_unit_state
+                and data.milk_unit_state not in ("offline", "unknown"))
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
+                            async_add_entities: AddEntitiesCallback) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(NespressoSensor(coordinator, entry, d) for d in SENSOR_DESCRIPTIONS)
+    family = coordinator.family or "vertuo_next"
+    milk = _has_milk_unit(entry, coordinator)
+    entities = [NespressoSensor(coordinator, entry, d)
+                for d in SENSOR_DESCRIPTIONS
+                if family in d.families and (milk or not d.milk_only)]
+    if family in BV:
+        entities.append(NespressoBrewingDuration(coordinator, entry))
+    entities.extend(NespressoCounterSensor(coordinator, entry, d)
+                    for d in COUNTER_DESCRIPTIONS if family in d.families)
+    async_add_entities(entities)
 
 
 class NespressoSensor(NespressoEntity, SensorEntity):
-    def __init__(self, coordinator, entry, description: NespressoSensorDescription) -> None:
+    def __init__(self, coordinator, entry, description) -> None:
         super().__init__(coordinator, entry)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
@@ -51,4 +116,39 @@ class NespressoSensor(NespressoEntity, SensorEntity):
             return None
         if self.entity_description.key == "open_ports":
             return ",".join(str(p) for p in data.open_ports) or "none"
-        return getattr(data, self.entity_description.key, None)
+        value = getattr(data, self.entity_description.key, None)
+        if self.entity_description.key == "shadow_data" and value:
+            return value[:255]
+        return value
+
+
+class NespressoCounterSensor(NespressoEntity, SensorEntity):
+    """Coordinator counters; valid even when the machine is unreachable."""
+
+    def __init__(self, coordinator, entry, description) -> None:
+        super().__init__(coordinator, entry)
+        self.entity_description = description
+        self._attr_unique_id = f"{entry.entry_id}_{description.key}"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_time_interval(
+            self.hass, self._tick, timedelta(hours=1)))
+
+    @callback
+    def _tick(self, _now) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self):
+        return getattr(self.coordinator, self.entity_description.key, None)
+
+    @property
+    def extra_state_attributes(self):
+        if self.entity_description.key != "brews_since_descaling":
+            return None
+        return {"days_since_descaling": self.coordinator.days_since_descaling}

@@ -57,6 +57,8 @@ CHARS: dict[str, dict[str, str]] = {
         "auth": "65243a41-0253-11e7-93ae-92361f002671",
         "onboard": "65243a51-0253-11e7-93ae-92361f002671",
         "pair": "65243a61-0253-11e7-93ae-92361f002671",
+        "profile_version": "65243a11-0253-11e7-93ae-92361f002671",
+        "recipe_info": "65243a49-0253-11e7-93ae-92361f002671",
         "recipe_selection": "65243a19-0253-11e7-93ae-92361f002671",
         "language": "65243a1a-0253-11e7-93ae-92361f002671",
         "command_req": "65243a42-0253-11e7-93ae-92361f002671",
@@ -69,6 +71,8 @@ CHARS: dict[str, dict[str, str]] = {
         "auth": "06aa3a41-f22a-11e3-9daa-0002a5d5c51b",
         "onboard": "06aa3a51-f22a-11e3-9daa-0002a5d5c51b",
         "pair": "06aa3a61-f22a-11e3-9daa-0002a5d5c51b",
+        "profile_version": "06aa3a11-f22a-11e3-9daa-0002a5d5c51b",
+        "error_selection": "06aa3a13-f22a-11e3-9daa-0002a5d5c51b",
         "error_info": "06aa3a23-f22a-11e3-9daa-0002a5d5c51b",
         "wifi_current": "06aa3a29-f22a-11e3-9daa-0002a5d5c51b",
         "iot_market": "06aa3a79-f22a-11e3-9daa-0002a5d5c51b",
@@ -87,6 +91,7 @@ CHARS: dict[str, dict[str, str]] = {
         "wifi_mac": "e0f00205-5c88-455f-98ba-cfe7db1a7d1d",
         "shadow_header": "e0f00501-5c88-455f-98ba-cfe7db1a7d1d",
         "shadow_data": "e0f00502-5c88-455f-98ba-cfe7db1a7d1d",
+        "fota_status": "e0f00302-5c88-455f-98ba-cfe7db1a7d1d",
         "fota_command": "e0f00301-5c88-455f-98ba-cfe7db1a7d1d",
     },
 }
@@ -94,6 +99,13 @@ CHARS: dict[str, dict[str, str]] = {
 # CMID pairing-key states (byte 0 of onboard characteristic; also bits 5-6
 # of status byte 0). 0/3 = machine holds no usable token.
 CMID_UNPAIRED = frozenset({0, 3})
+CMID_STATE_NAMES = {0: "none", 1: "temporary", 2: "final",
+                    3: "undefined", 255: "unknown"}
+# Onboarding: the app repeats TX -> CMID -> poll up to four times;
+# Nespresso Smart uses two and lets the poll cycle supply the rest.
+ONBOARD_ATTEMPTS = 2
+ONBOARD_POLL_ATTEMPTS = 10
+ONBOARD_RETRY_DELAY = 2.0
 
 VERTUO_STATES = {
     0: "factory_reset", 1: "heating", 2: "ready", 3: "descaling_ready",
@@ -119,6 +131,12 @@ WIFI_STATUSES = {
     23: "recipe_update_failed", 24: "market_not_set",
     25: "no_internet", 26: "wrong_password", 255: "unknown",
 }
+
+MILK_UNIT_STATES = {0: "offline", 1: "ready", 2: "frothing",
+                    3: "milk_cleaning_due", 4: "cleaning",
+                    10: "cleaning_menu"}
+FOTA_STATUSES = {0: "no_update", 1: "update_available",
+                 2: "downloading", 3: "verifying"}
 
 
 def family_from_service_uuids(uuids) -> str | None:
@@ -201,6 +219,11 @@ def parse_vertuo_status(data: bytes) -> dict:
         "error_present": _bit(b0, 4),
         "capsule_container_full": _bit(b1, 6),
         "brewing_unit_closed": _bit(b1, 7),
+        # b2 low nibble = milk unit status; b0 bit3 LED, b1 bit4 frother
+        # (ble-protocol.md, measured on Creatista).
+        "milk_unit_state": MILK_UNIT_STATES.get(b2 & 0x0F, "unknown"),
+        "led_signaling": _bit(b0, 3),
+        "milk_frother_running": _bit(b1, 4) or (b2 & 0x0F) == 2,
     }
 
 
@@ -210,6 +233,7 @@ def parse_barista_status(data: bytes) -> dict:
     return {
         "machine_state": BARISTA_STATES.get((data[1] & 0xFC) >> 2, "unknown"),
         "error_present": _bit(data[0], 3),
+        "induction_heating": _bit(data[0], 5),
     }
 
 
@@ -219,11 +243,35 @@ def parse_machine_info(family: str, data: bytes) -> dict:
         raise ValueError("Machine info needs >= 8 bytes")
     info = {
         "hardware_version": _version2(_u16be(data, 0)),
+        "bootloader_version": _version2(_u16be(data, 2)),
         "firmware_version": _version2(_u16be(data, 4)),
     }
+    if family == FAMILY_BARISTA:
+        info["bluetooth_version"] = _version2(_u16be(data, 6))
     if family == FAMILY_VERTUO_NEXT and len(data) >= 10:
+        info["recipe_db_version"] = _version2(_u16be(data, 6))
         info["connectivity_fw_version"] = _version3(_u16be(data, 8))
     return info
+
+
+def parse_profile_version(data: bytes) -> str:
+    if len(data) < 2:
+        raise ValueError("Profile version needs >= 2 bytes")
+    return _version2(_u16be(data, 0))
+
+
+def parse_recipe_count(data: bytes) -> int:
+    """Barista recipe info: byte0 = max recipes."""
+    if len(data) < 8:
+        raise ValueError("Recipe info needs >= 8 bytes")
+    return data[0]
+
+
+def parse_fota_status(data: bytes) -> dict:
+    if len(data) < 1:
+        raise ValueError("FOTA status needs >= 1 byte")
+    return {"fota_status": FOTA_STATUSES.get(data[0], "unknown"),
+            "fota_progress": data[2] if len(data) >= 3 else 0}
 
 
 def parse_wifi_current(data: bytes) -> dict:
@@ -244,7 +292,9 @@ def parse_wifi_current(data: bytes) -> dict:
 def parse_error_info(data: bytes) -> dict:
     if len(data) < 3:
         raise ValueError("Error info needs >= 3 bytes")
-    return {"error_code": data[1] | (data[2] << 8)}  # u16 little-endian
+    # byte0 = slot index (0 error_code, 1 error_list_code), code u16le.
+    field = {0: "error_code", 1: "error_list_code"}.get(data[0], "error_code")
+    return {field: data[1] | (data[2] << 8)}
 
 
 def parse_vmini_shadow(header: str | None, data: str | None) -> dict:
@@ -262,6 +312,9 @@ def parse_vmini_shadow(header: str | None, data: str | None) -> dict:
         out["descaling_needed"] = shadow["descalingAlert"] == "1"
     if (shadow.get("waterHardness") or "").isdigit():
         out["water_hardness"] = int(shadow["waterHardness"])
+    out["error_code_text"] = error if out["error_present"] else None
+    import json as _json
+    out["shadow_data"] = _json.dumps(shadow)
     return out
 
 
@@ -377,12 +430,17 @@ class BleUnavailable(Exception):
 
 
 def _att_code(err: BaseException) -> int | None:
+    """ATT code from a Bluetooth proxy error, or None.
+
+    Deliberately only the proxy shape (aioesphomeapi error on the cause
+    chain), like Nespresso Smart: on a local adapter BlueZ raises link
+    security itself, and matching bleak's typed ``code`` there made us
+    call ``pair()`` on BlueZ, which fails with AuthenticationFailed and
+    masked the real read. Pairing is ours to ask for only via a proxy.
+    """
     cause: BaseException | None = err
     while cause is not None:
         code = getattr(getattr(cause, "error", None), "error", None)
-        if isinstance(code, int):
-            return code
-        code = getattr(cause, "code", None)
         if isinstance(code, int):
             return code
         cause = cause.__cause__
@@ -392,12 +450,23 @@ def _att_code(err: BaseException) -> int | None:
 class NespressoBleClient:
     """One BLE session per poll or explicit user action, like Nespresso Smart."""
 
-    def __init__(self, address, family, auth_token=None, device_provider=None):
+    def __init__(self, address, family, auth_token=None, device_provider=None, send_tx_level=True, persistent=False):
         self.address = address
         self.family = family or FAMILY_VERTUO_NEXT
         self.auth_token = normalize_auth_token(auth_token) if auth_token else None
         self._device_provider = device_provider
         self._paired_once = False
+        self.send_tx_level = send_tx_level
+        self.persistent = persistent
+        self._client = None
+
+    async def async_close(self):
+        if self._client is not None:
+            try:
+                await self._client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self._client = None
 
     # -- transport ------------------------------------------------------
     async def _connect(self):
@@ -409,7 +478,7 @@ class NespressoBleClient:
             from bleak import BleakClient
 
             return await establish_connection(
-                BleakClient, device, self.address, max_attempts=2
+                BleakClient, device, self.address, max_attempts=3
             )
         except ImportError:
             from bleak import BleakClient
@@ -419,15 +488,34 @@ class NespressoBleClient:
             return client
 
     async def _op(self, coro_factory):
-        """Run a GATT op with timeout; pair once if link must encrypt."""
+        """Run a GATT op with timeout; pair once if link must encrypt.
+
+        Only through a Bluetooth proxy: on a local adapter (BlueZ)
+        the stack raises security itself and a pair() request from
+        here fails, so never ask there (Nespresso Smart does the same).
+        """
         try:
             return await asyncio.wait_for(coro_factory(), BLE_OP_TIMEOUT)
         except Exception as err:  # noqa: BLE001
-            if _att_code(err) not in (5, 15) or self._paired_once:
+            if (
+                _att_code(err) not in (5, 15)
+                or self._paired_once
+                or getattr(self._client, "backend_id", None) == "bluez_dbus"
+            ):
                 raise
             self._paired_once = True
-            client = self._client
-            await asyncio.wait_for(client.pair(), BLE_PAIR_TIMEOUT)
+            try:
+                await asyncio.wait_for(self._client.pair(), BLE_PAIR_TIMEOUT)
+            except Exception as pair_err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Could not encrypt the Bluetooth link to %s (%s); "
+                    "the machine will keep refusing protected reads "
+                    "until the link is encrypted. Through an ESPHome "
+                    "proxy this needs 'active: true' under "
+                    "bluetooth_proxy.",
+                    self.address, pair_err,
+                )
+                raise err from pair_err
             return await asyncio.wait_for(coro_factory(), BLE_OP_TIMEOUT)
 
     async def _read(self, char: str) -> bytes:
@@ -453,85 +541,297 @@ class NespressoBleClient:
         never-paired machine. Onboarding (TX-level -> CMID -> poll
         onboard state) runs only while the machine holds no usable
         token; a machine paired to a different token keeps it, the
-        verify read is refused, and the caller reports auth_required
-        with a clear log error instead of fake-healthy fields.
+        verify read is refused, and False is returned (never raised)
+        with a warning naming the pairing state, like Nespresso
+        Smart, so the caller can still try the status read.
         """
         if not self.auth_token:
             return False
         chars = CHARS[self.family]
         if self.family == FAMILY_VMINI:
             token = self.auth_token.encode()[:36].ljust(36, b"\x00")
-            await self._write(chars["auth"], token)
+            try:
+                await self._write(chars["auth"], token)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "VMini machine-token write to %s failed: %s",
+                    self.address, err,
+                )
+                return False
             return True
         auth_bytes = binascii.unhexlify(self.auth_token)
         state = await self._onboard_state()
         if state in CMID_UNPAIRED:
-            # Official app sequence: TX-level request, CMID, poll state.
-            try:
-                await self._write(chars["pair"], bytes([1]))
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("TX level write failed: %s", err)
+            state = await self._onboard(chars, auth_bytes, state)
+            if not getattr(self._client, "is_connected", True):
                 return False
+        # Final CMID write + verify, even if onboarding did not take
+        # or the TX-level request was refused: the TX write is a radio
+        # power hint, not a precondition for pairing, and a machine
+        # that refused it can still accept the token here. (Before
+        # .10 a refused TX write aborted auth before any CMID write,
+        # so such a machine could never pair.)
+        try:
             await self._write(chars["auth"], auth_bytes)
-            for _ in range(10):
-                state = await self._onboard_state()
-                if state is None or state not in CMID_UNPAIRED:
-                    break
-                await asyncio.sleep(1)
-        await self._write(chars["auth"], auth_bytes)
-        await self._read(chars["status"])  # verify protected read works
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Auth token (CMID) write to %s failed: %s",
+                self.address, err,
+            )
+            return False
+        try:
+            await self._read(chars["status"])  # verify protected read works
+        except Exception as err:  # noqa: BLE001
+            self._warn_refused(state, err)
+            return False
+        _LOGGER.debug("Auth succeeded for %s", self.address)
         return True
 
+    def _warn_refused(self, state: int | None, err: Exception) -> None:
+        """Say why a protected read was refused, given the pairing state."""
+        name = CMID_STATE_NAMES.get(state, "unreadable") if state is not None else "unreadable"
+        if state in (1, 2):  # temporary / final: holds someone else's token
+            _LOGGER.warning(
+                "Coffee maker %s is onboarded with a different auth "
+                "token (pairing state %s) and refuses to answer (%s). "
+                "A generated token only works on a never-paired "
+                "machine. If the Nespresso app paired it, paste its "
+                "32-character pairing key via Reconfigure on this "
+                "entry; otherwise factory reset the machine to clear "
+                "the stored token, then this entry's token is written "
+                "again. Sensors stay unknown until then.",
+                self.address, name, err,
+            )
+        elif state == 3:  # undefined: recorded a token it cannot use
+            _LOGGER.warning(
+                "Coffee maker %s recorded an auth token it could not "
+                "make sense of (pairing state undefined) and refuses "
+                "every protected read (%s). No machine has been seen "
+                "to take a new token from this state; factory reset "
+                "it, then add it again leaving the auth token empty "
+                "(or paste the app pairing key). Sensors stay "
+                "unknown until then.",
+                self.address, err,
+            )
+        elif state == 0:  # none: onboarding never took
+            _LOGGER.warning(
+                "Coffee maker %s never accepted an auth token "
+                "(pairing state none) and refuses to answer (%s). "
+                "This is a pairing that did not complete, not a "
+                "machine paired to somebody else: leave it powered "
+                "on, awake and within about a metre of the Bluetooth "
+                "adapter or proxy while it onboards (the pairing "
+                "sequence lowers the machine's radio power), and let "
+                "the integration keep trying each poll.",
+                self.address, err,
+            )
+        else:
+            _LOGGER.warning(
+                "Coffee maker %s refuses to answer (%s) and would "
+                "not say whether it holds an auth token (pairing "
+                "state %s). Check it is powered on, awake and in "
+                "Bluetooth range; a debug log for "
+                "custom_components.nespresso_local shows the "
+                "onboard-status read.",
+                self.address, err, name,
+            )
+
+    async def _onboard(self, chars, auth_bytes: bytes,
+                       state: int | None) -> int | None:
+        """Give an unpaired machine our token; return its last state."""
+        _LOGGER.info(
+            "Onboarding coffee maker %s (%s) with a new auth token",
+            self.address, self.family,
+        )
+        for attempt in range(1, ONBOARD_ATTEMPTS + 1):
+            state, tx_acknowledged = await self._onboard_once(
+                chars, auth_bytes, state
+            )
+            if not getattr(self._client, "is_connected", True):
+                if tx_acknowledged:
+                    _LOGGER.warning(
+                        "Coffee maker %s acknowledged the TX-level "
+                        "pairing request and then dropped the link. "
+                        "That request lowers the machine's radio "
+                        "power, so an adapter or proxy that is not "
+                        "close stops hearing it: move the adapter or "
+                        "proxy within about a metre of the machine "
+                        "for onboarding (it can go back afterwards).",
+                        self.address,
+                    )
+                else:
+                    _LOGGER.warning(
+                        "Coffee maker %s dropped the connection "
+                        "before onboarding finished; the next poll "
+                        "will try again.",
+                        self.address,
+                    )
+                return state
+            if state is None:
+                _LOGGER.debug(
+                    "Onboarding %s: machine stopped answering",
+                    self.address,
+                )
+                return None
+            if state not in CMID_UNPAIRED:
+                _LOGGER.info(
+                    "Onboarded coffee maker %s on attempt %d "
+                    "(pairing state %s)",
+                    self.address, attempt,
+                    CMID_STATE_NAMES.get(state, state),
+                )
+                return state
+            _LOGGER.debug(
+                "Onboarding %s attempt %d of %d left pairing state %s",
+                self.address, attempt, ONBOARD_ATTEMPTS,
+                CMID_STATE_NAMES.get(state, state),
+            )
+            if attempt < ONBOARD_ATTEMPTS:
+                await asyncio.sleep(ONBOARD_RETRY_DELAY)
+        _LOGGER.warning(
+            "Onboarding coffee maker %s did not take after %d "
+            "attempts (pairing state still %s)",
+            self.address, ONBOARD_ATTEMPTS,
+            CMID_STATE_NAMES.get(state, state),
+        )
+        return state
+
+    async def _onboard_once(self, chars, auth_bytes: bytes,
+                            state: int | None) -> tuple[int | None, bool]:
+        """One TX -> CMID -> poll sequence; also report TX acknowledgement."""
+        tx_acknowledged = False
+        if not self.send_tx_level:
+            tx_acknowledged = True  # option off: CMID write only
+        try:
+            if self.send_tx_level:
+                await self._write(chars["pair"], bytes([1]))
+            tx_acknowledged = True
+        except Exception as err:  # noqa: BLE001
+            # Abandon this attempt, not auth altogether: the caller
+            # still writes the CMID once more after onboarding.
+            _LOGGER.debug(
+                "TX level write to %s failed: %s", self.address, err
+            )
+            return state, False
+        try:
+            await self._write(chars["auth"], auth_bytes)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Onboarding auth token write to %s failed: %s",
+                self.address, err,
+            )
+            return state, tx_acknowledged
+        # The write is acknowledged before the machine decides; poll
+        # the state once a second until it leaves none/undefined.
+        state = await self._onboard_state()
+        for _ in range(ONBOARD_POLL_ATTEMPTS):
+            if state is None or state not in CMID_UNPAIRED:
+                break
+            await asyncio.sleep(1)
+            state = await self._onboard_state()
+        return state, tx_acknowledged
+
     async def _onboard_state(self) -> int | None:
-        raw = await self._read_optional(CHARS[self.family]["onboard"])
-        return raw[0] if raw else None
+        try:
+            raw = await self._read(CHARS[self.family]["onboard"])
+        except TimeoutError:
+            _LOGGER.warning(
+                "Reading onboard status from %s timed out, so the "
+                "Bluetooth link is probably not encrypted. On a "
+                "local adapter, pair the machine once from a "
+                "terminal on the Home Assistant host (bluetoothctl, "
+                "agent NoInputNoOutput, pair %s); through an "
+                "ESPHome Bluetooth proxy, check 'active: true' "
+                "under bluetooth_proxy instead.",
+                self.address, self.address,
+            )
+            return None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "Could not read onboard status from %s: %s",
+                self.address, err,
+            )
+            return None
+        if not raw:
+            return None
+        _LOGGER.debug(
+            "Onboard status for %s: %s",
+            self.address, CMID_STATE_NAMES.get(raw[0], raw[0]),
+        )
+        return raw[0]
 
     # -- poll -----------------------------------------------------------
     async def async_status(self) -> BleStatus:
-        self._paired_once = False
+        """One poll; on auth refusal, reconnect and retry once.
+
+        Nespresso Smart authenticates twice per poll cycle: a fresh
+        connection covers a link dropped by the TX-level power
+        reduction, a stale bond, and transient refusals that a
+        same-connection retry cannot.
+        """
+        status = await self._connect_and_read()
+        if not status.auth_required:
+            return status
+        _LOGGER.info(
+            "Auth failed for %s, reconnecting for one retry",
+            self.address,
+        )
         try:
-            self._client = await self._connect()
+            return await self._connect_and_read()
         except BleUnavailable:
-            raise
-        except Exception as err:  # noqa: BLE001
-            raise BleUnavailable(str(err)) from err
+            return status
+
+    async def _connect_and_read(self) -> BleStatus:
+        self._paired_once = False
+        if not (self.persistent and self._client is not None
+                and getattr(self._client, "is_connected", False)):
+            try:
+                self._client = await self._connect()
+            except BleUnavailable:
+                raise
+            except Exception as err:  # noqa: BLE001
+                raise BleUnavailable(str(err)) from err
         try:
             return await self._read_all()
         finally:
-            try:
-                await self._client.disconnect()
-            except Exception:  # noqa: BLE001
-                pass
+            if not self.persistent:
+                await self.async_close()
 
     async def _read_all(self) -> BleStatus:
         chars = CHARS[self.family]
         status = BleStatus(host=self.address, reachable=True)
         try:
-            await self._authenticate()
+            auth_ok = await self._authenticate()
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
-                "Bluetooth auth for %s failed (%s). If the Nespresso app "
-                "paired this machine, paste its pairing key in the "
-                "integration setup; otherwise the machine may need a "
-                "factory reset to accept a new token.",
+                "Bluetooth auth for %s failed unexpectedly: %s",
                 self.address, err,
             )
-            status.auth_required = True
-            return status
+            auth_ok = False
 
         if self.family == FAMILY_VMINI:
             await self._read_vmini(status, chars)
+            if status.machine_state is None:
+                status.auth_required = True
             return status
 
+        # Try the status read even when auth reported failure, like
+        # Nespresso Smart: a refused verify can be transient, and
+        # this read is the one that decides whether fields populate.
         try:
             raw_status = await self._read(chars["status"])
         except Exception as err:  # noqa: BLE001
-            # Connected but protected reads refused: token missing/wrong.
-            _LOGGER.warning(
-                "Machine %s refused status read (%s); auth token likely "
-                "needed or wrong. Fields stay unknown.",
-                self.address, err,
-            )
+            if auth_ok:
+                _LOGGER.warning(
+                    "Machine %s refused status read (%s) after auth "
+                    "succeeded; fields stay unknown this poll.",
+                    self.address, err,
+                )
+            else:
+                _LOGGER.debug(
+                    "Status read from %s also refused: %s",
+                    self.address, err,
+                )
             status.auth_required = True
             return status
         parser = (
@@ -539,7 +839,15 @@ class NespressoBleClient:
             if self.family == FAMILY_VERTUO_NEXT
             else parse_barista_status
         )
-        self._apply(status, parser(raw_status))
+        try:
+            self._apply(status, parser(raw_status))
+        except ValueError as err:
+            _LOGGER.warning(
+                "Could not parse status from %s (%s, raw=%s); "
+                "fields stay unknown this poll.",
+                self.address, err, bytes(raw_status).hex(),
+            )
+            return status
 
         info = await self._read_optional(chars["info"])
         if info:
@@ -551,6 +859,19 @@ class NespressoBleClient:
         if serial:
             status.serial_number = decode_string(serial) or None
 
+        profile = await self._read_optional(chars.get("profile_version", ""))
+        if profile:
+            try:
+                status.profile_version = parse_profile_version(profile)
+            except ValueError:
+                pass
+        if self.family == FAMILY_BARISTA:
+            recipe = await self._read_optional(chars.get("recipe_info", ""))
+            if recipe:
+                try:
+                    status.recipe_count = parse_recipe_count(recipe)
+                except ValueError:
+                    pass
         if self.family == FAMILY_VERTUO_NEXT:
             await self._read_venus_extras(status, chars)
         return status
@@ -576,6 +897,19 @@ class NespressoBleClient:
         caps = await self._read_optional(chars["caps_counter"])
         if caps and len(caps) >= 2:
             status.caps_counter = _u16be(caps, 0)
+        # Error list is slot 1 of the same characteristic: select it,
+        # read, then select slot 0 back. Read-only in effect.
+        try:
+            await self._write(chars["error_selection"], bytes([1]))
+            listed = await self._read_optional(chars["error_info"])
+            if listed:
+                try:
+                    self._apply(status, parse_error_info(listed))
+                except ValueError:
+                    pass
+            await self._write(chars["error_selection"], bytes([0]))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Error list read failed: %s", err)
         settings = await self._read_optional(chars["user_settings"])
         if settings and len(settings) >= 3:
             status.water_hardness = settings[2]
@@ -612,6 +946,12 @@ class NespressoBleClient:
                 match = re.search(rb"\b(?:\d{1,3}\.){3}\d{1,3}\b", wifi)
                 if match:
                     status.wifi_ip = match.group().decode()
+        fota = await self._read_optional(chars.get("fota_status", ""))
+        if fota:
+            try:
+                self._apply(status, parse_fota_status(fota))
+            except ValueError:
+                pass
 
     @staticmethod
     def _apply(status: BleStatus, fields: dict) -> None:
@@ -623,26 +963,33 @@ class NespressoBleClient:
     # -- explicit user actions (never called automatically) -------------
     async def _session(self, action):
         self._paired_once = False
-        try:
-            self._client = await self._connect()
-        except BleUnavailable:
-            raise
-        except Exception as err:  # noqa: BLE001
-            raise BleUnavailable(str(err)) from err
+        if self.persistent and self._client is not None and getattr(
+                self._client, "is_connected", False):
+            pass  # reuse the persistent link
+        else:
+            try:
+                self._client = await self._connect()
+            except BleUnavailable:
+                raise
+            except Exception as err:  # noqa: BLE001
+                raise BleUnavailable(str(err)) from err
         try:
             try:
-                await self._authenticate()
+                auth_ok = await self._authenticate()
             except Exception as err:  # noqa: BLE001
                 raise BleAuthError(
                     "auth token needed or wrong; paste the pairing key "
                     "from your Nespresso account in the integration setup"
                 ) from err
+            if not auth_ok:
+                raise BleAuthError(
+                    "auth token needed or wrong; paste the pairing key "
+                    "from your Nespresso account in the integration setup"
+                )
             return await action()
         finally:
-            try:
-                await self._client.disconnect()
-            except Exception:  # noqa: BLE001
-                pass
+            if not self.persistent:
+                await self.async_close()
 
     async def async_brew(self, brew_type: str, temperature: str):
         """Send the brew command; return (code, reason) or (None, None).

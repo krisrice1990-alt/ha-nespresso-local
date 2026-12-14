@@ -33,3 +33,75 @@ class NespressoMachineData:
     caps_counter: int | None = None
     wifi_ip: str | None = None
     auth_required: bool = False
+    error_list_code: int | None = None
+    profile_version: str | None = None
+    bootloader_version: str | None = None
+    bluetooth_version: str | None = None
+    recipe_db_version: str | None = None
+    recipe_count: int | None = None
+    milk_unit_state: str | None = None
+    milk_frother_running: bool | None = None
+    led_signaling: bool | None = None
+    induction_heating: bool | None = None
+    shadow_data: str | None = None
+    fota_status: str | None = None
+    fota_progress: int | None = None
+    error_code_text: str | None = None
+
+
+# -- transition logic (events, device triggers, brew counting) ----------
+# Modelled on Nespresso Smart's models.py behaviour: states fire on the
+# way in, brewing also on the way out, flags fire when raised.
+
+def is_brew_state(state: str | None) -> bool:
+    """True while a brew is in progress (incl. VMini brew/* phases)."""
+    return bool(state) and (state == "brewing" or state.startswith("brew/"))
+
+
+def counts_as_brew(previous: str | None, current: str | None) -> bool:
+    """True when previous -> current is a new extraction.
+
+    Entering the pour state always counts; entering the brew namespace
+    from outside counts too (a whole pour can fit between polls),
+    except a barcode/capsule read, which may never reach a pour.
+    """
+    if not previous or not current or previous == current:
+        return False
+    if not is_brew_state(current):
+        return False
+    if current in ("brewing", "brew/running"):
+        return True
+    if not is_brew_state(previous):
+        return not current.endswith(" reading")
+    return previous.endswith(" reading") and current in (
+        "brew/waiting for top up", "brew/top up")
+
+
+def machine_triggers(old, new) -> list[str]:
+    """Device-trigger types firing when old data gives way to new."""
+    if old is None or new is None:
+        return []
+    out: list[str] = []
+    if new.machine_state != old.machine_state:
+        if is_brew_state(new.machine_state) and not is_brew_state(old.machine_state):
+            out.append("brewing_started")
+        if is_brew_state(old.machine_state) and not is_brew_state(new.machine_state):
+            out.append("brewing_finished")
+        if new.machine_state == "error":
+            out.append("error_occurred")
+        elif new.machine_state in ("ready", "standby"):
+            out.append(new.machine_state)
+    for flag in ("descaling_needed", "water_tank_empty"):
+        if getattr(new, flag, None) and not getattr(old, flag, None):
+            out.append(flag)
+    return out
+
+
+def brews_until_descaling(threshold: int, since: int) -> int:
+    return max(0, threshold - since)
+
+
+def days_until_descaling(threshold_days: int, days_since: int | None) -> int | None:
+    if days_since is None:
+        return None
+    return max(0, threshold_days - days_since)

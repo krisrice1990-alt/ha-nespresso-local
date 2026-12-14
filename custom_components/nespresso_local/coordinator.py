@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+import time
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -20,29 +21,66 @@ from .client import NespressoLocalClient
 from .const import (
     CONF_ADDRESS,
     CONF_AUTH_TOKEN,
+    CONF_DESCALING_CAPSULES,
+    CONF_DESCALING_DAYS,
     CONF_FAMILY,
+    CONF_FORCE_BREW_BUTTON,
     CONF_HOST,
+    CONF_PERSISTENT_CONNECTION,
+    CONF_SCAN_INTERVAL,
+    CONF_SEND_TX_LEVEL,
+    DEFAULT_DESCALING_CAPSULES,
+    DEFAULT_DESCALING_DAYS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from .models import NespressoMachineData
+from .models import (
+    NespressoMachineData,
+    brews_until_descaling as _brews_until,
+    counts_as_brew,
+    days_until_descaling as _days_until,
+    machine_triggers,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
-    def __init__(self, hass: HomeAssistant, entry_data: dict) -> None:
+    def __init__(self, hass: HomeAssistant, entry_data: dict,
+                 options: dict | None = None, entry_id: str = "") -> None:
+        options = options or {}
         self.address = entry_data.get(CONF_ADDRESS)
         self.family = entry_data.get(CONF_FAMILY)
         self.host = entry_data.get(CONF_HOST) or self.address or ""
+        self.entry_id = entry_id
+        self.persistent = bool(options.get(CONF_PERSISTENT_CONNECTION, False))
+        self.send_tx_level = bool(options.get(CONF_SEND_TX_LEVEL, True))
+        self.force_brew_button = bool(options.get(CONF_FORCE_BREW_BUTTON, False))
+        self.descaling_capsules = int(options.get(
+            CONF_DESCALING_CAPSULES, DEFAULT_DESCALING_CAPSULES))
+        self.descaling_days = int(options.get(
+            CONF_DESCALING_DAYS, DEFAULT_DESCALING_DAYS))
+        scan = int(options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
         super().__init__(
             hass,
             _LOGGER,
             name=f"{DOMAIN}_{self.host}",
-            update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
+            update_interval=timedelta(seconds=max(10, min(600, scan))),
         )
+        # Brew/descaling counters, counted from state transitions and
+        # persisted like Nespresso Smart (its counters live on the
+        # coordinator, not the machine).
+        self.brew_total = 0
+        self.brews_since_descaling = 0
+        self.last_descaling: float | None = None
+        self._brew_baseline: str | None = None
+        self._prev_data: NespressoMachineData | None = None
+        self._store = None
+        self._ble_client: NespressoBleClient | None = None
         self._auth_token = entry_data.get(CONF_AUTH_TOKEN)
         self._warned_auth = False
+        self._warned_unavailable = False
+        self._logged_reporting = False
         # Brew choices set by the select entities, used by the brew button
         # (same arrangement as Nespresso Smart).
         self.brew_type = "espresso"
@@ -59,9 +97,80 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
     async def _async_update_data(self) -> NespressoMachineData:
         if self.address:
             async with self._ble_lock:
-                return await self._async_ble_update()
-        status = await NespressoLocalClient(self.host).async_status()
-        return self._to_data(status)
+                data = await self._async_ble_update()
+        else:
+            status = await NespressoLocalClient(self.host).async_status()
+            data = self._to_data(status)
+        self._note_update(data)
+        return data
+
+    # -- counters, triggers (modelled on Nespresso Smart) -------------
+    @property
+    def days_since_descaling(self) -> int | None:
+        if self.last_descaling is None:
+            return None
+        return max(0, int((time.time() - self.last_descaling) / 86400))
+
+    @property
+    def brews_until_descaling(self) -> int:
+        return _brews_until(self.descaling_capsules, self.brews_since_descaling)
+
+    @property
+    def days_until_descaling(self) -> int | None:
+        return _days_until(self.descaling_days, self.days_since_descaling)
+
+    def async_reset_descaling(self) -> None:
+        self.brews_since_descaling = 0
+        self.last_descaling = time.time()
+        self._save_counters()
+        self.async_update_listeners()
+
+    async def async_load_counters(self) -> None:
+        from homeassistant.helpers.storage import Store
+
+        self._store = Store(self.hass, 1, f"{DOMAIN}.{self.entry_id}.counters")
+        stored = await self._store.async_load() or {}
+        self.brew_total = int(stored.get("brew_total", 0))
+        self.brews_since_descaling = int(stored.get("brews_since_descaling", 0))
+        self.last_descaling = stored.get("last_descaling")
+        self._brew_baseline = stored.get("machine_state")
+        if self.last_descaling is None:
+            self.last_descaling = time.time()
+            self._save_counters()
+
+    def _save_counters(self) -> None:
+        if self._store is not None:
+            self._store.async_delay_save(lambda: {
+                "brew_total": self.brew_total,
+                "brews_since_descaling": self.brews_since_descaling,
+                "last_descaling": self.last_descaling,
+                "machine_state": self._brew_baseline,
+            }, 15)
+
+    def _note_update(self, data: NespressoMachineData) -> None:
+        state = data.machine_state
+        if state and state not in ("unknown", "asleep", "standby"):
+            if counts_as_brew(self._brew_baseline, state):
+                self.brew_total += 1
+                self.brews_since_descaling += 1
+                _LOGGER.debug("Brew counted for %s: total=%s", self.host,
+                              self.brew_total)
+            if state != self._brew_baseline:
+                self._brew_baseline = state
+                self._save_counters()
+        for trigger in machine_triggers(self._prev_data, data):
+            self.hass.bus.async_fire(f"{DOMAIN}_state_change", {
+                "device_id": self.device_id, "type": trigger})
+        if data.machine_state:
+            self._prev_data = data
+
+    @property
+    def device_id(self) -> str | None:
+        from homeassistant.helpers import device_registry as dr
+
+        device = dr.async_get(self.hass).async_get_device(
+            identifiers={(DOMAIN, self.host)})
+        return device.id if device else None
 
     async def _async_ble_update(self) -> NespressoMachineData:
         client = NespressoBleClient(
@@ -73,8 +182,27 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         try:
             status = await client.async_status()
         except BleUnavailable as err:
-            _LOGGER.debug("Coffee maker unavailable over Bluetooth: %s", err)
+            # Warning once until it answers again: at debug level an
+            # asleep / out-of-range / non-connectable-only machine
+            # was indistinguishable from a silent success in the
+            # default log, with every sensor unknown and no reason.
+            if not self._warned_unavailable:
+                self._warned_unavailable = True
+                _LOGGER.warning(
+                    "Coffee maker %s unavailable over Bluetooth (%s). "
+                    "Wake it and keep it in range of a connectable "
+                    "Bluetooth adapter or proxy; sensors stay "
+                    "unknown until it answers. This warning repeats "
+                    "only after it has answered again.",
+                    self.address, err,
+                )
+            else:
+                _LOGGER.debug(
+                    "Coffee maker unavailable over Bluetooth: %s", err
+                )
+            self._logged_reporting = False
             return NespressoMachineData(host=self.host, reachable=False)
+        self._warned_unavailable = False
         if status.auth_required and not self._warned_auth:
             self._warned_auth = True
             _LOGGER.warning(
@@ -83,6 +211,18 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
                 "your Nespresso account, or factory reset the machine.",
                 self.address,
             )
+        if status.machine_state and not status.auth_required:
+            self._warned_auth = False
+            if not self._logged_reporting:
+                self._logged_reporting = True
+                _LOGGER.info(
+                    "Coffee maker %s is reporting: state=%s "
+                    "firmware=%s wifi=%s",
+                    self.address, status.machine_state,
+                    status.firmware_version, status.wifi_status,
+                )
+        elif status.auth_required:
+            self._logged_reporting = False
         data = self._to_data(status)
         if status.wifi_ip:
             lan = await NespressoLocalClient(status.wifi_ip).async_status()
@@ -113,6 +253,20 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             caps_counter=getattr(status, "caps_counter", None),
             wifi_ip=getattr(status, "wifi_ip", None),
             auth_required=getattr(status, "auth_required", False),
+            error_list_code=getattr(status, "error_list_code", None),
+            profile_version=getattr(status, "profile_version", None),
+            bootloader_version=getattr(status, "bootloader_version", None),
+            bluetooth_version=getattr(status, "bluetooth_version", None),
+            recipe_db_version=getattr(status, "recipe_db_version", None),
+            recipe_count=getattr(status, "recipe_count", None),
+            milk_unit_state=getattr(status, "milk_unit_state", None),
+            milk_frother_running=getattr(status, "milk_frother_running", None),
+            led_signaling=getattr(status, "led_signaling", None),
+            induction_heating=getattr(status, "induction_heating", None),
+            shadow_data=getattr(status, "shadow_data", None),
+            fota_status=getattr(status, "fota_status", None),
+            fota_progress=getattr(status, "fota_progress", None),
+            error_code_text=getattr(status, "error_code_text", None),
         )
 
 

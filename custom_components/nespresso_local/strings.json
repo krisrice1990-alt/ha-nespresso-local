@@ -82,6 +82,169 @@
       "caps_counter_setting": {
         "name": "Capsule counter"
       }
+    },
+    "sensor": {
+      "machine_state": {
+        "name": "Machine state"
+      },
+      "firmware_version": {
+        "name": "Firmware version"
+      },
+      "hardware_version": {
+        "name": "Hardware version"
+      },
+      "recipe_count": {
+        "name": "Recipe count"
+      },
+      "profile_version": {
+        "name": "Profile version"
+      },
+      "bootloader_version": {
+        "name": "Bootloader version"
+      },
+      "bluetooth_version": {
+        "name": "Bluetooth version"
+      },
+      "recipe_db_version": {
+        "name": "Recipe database version"
+      },
+      "connectivity_fw_version": {
+        "name": "Connectivity firmware"
+      },
+      "error_code": {
+        "name": "Error code"
+      },
+      "error_list_code": {
+        "name": "Error list code"
+      },
+      "wifi_status": {
+        "name": "Wi-Fi status"
+      },
+      "wifi_ssid": {
+        "name": "Wi-Fi SSID"
+      },
+      "iot_market_name": {
+        "name": "IoT market"
+      },
+      "milk_unit_state": {
+        "name": "Milk unit state"
+      },
+      "shadow_data": {
+        "name": "Shadow data"
+      },
+      "fota_status": {
+        "name": "Firmware update status"
+      },
+      "fota_progress": {
+        "name": "Firmware update progress"
+      },
+      "water_hardness": {
+        "name": "Water hardness"
+      },
+      "open_ports": {
+        "name": "Open LAN ports"
+      },
+      "brew_total": {
+        "name": "Brew total"
+      },
+      "brews_since_descaling": {
+        "name": "Brews since descaling"
+      },
+      "brews_until_descaling": {
+        "name": "Brews until descaling"
+      },
+      "days_until_descaling": {
+        "name": "Days until descaling"
+      },
+      "brewing_duration": {
+        "name": "Brewing duration"
+      }
+    },
+    "binary_sensor": {
+      "reachable": {
+        "name": "Reachable"
+      },
+      "error_present": {
+        "name": "Error"
+      },
+      "water_tank_empty": {
+        "name": "Water tank empty"
+      },
+      "descaling_needed": {
+        "name": "Descaling needed"
+      },
+      "cleaning_needed": {
+        "name": "Cleaning needed"
+      },
+      "capsule_container_full": {
+        "name": "Capsule container full"
+      },
+      "brewing_unit_open": {
+        "name": "Brewing unit open"
+      },
+      "induction_heating": {
+        "name": "Induction heating"
+      },
+      "milk_frother_running": {
+        "name": "Milk frother running"
+      },
+      "led_signaling": {
+        "name": "LED signaling"
+      }
+    },
+    "event": {
+      "state_change": {
+        "name": "State change"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nespresso Smart Local options",
+        "data": {
+          "scan_interval": "Scan interval (seconds)",
+          "persistent_connection": "Persistent Bluetooth connection",
+          "send_tx_level": "Send TX level request during onboarding",
+          "descaling_capsules": "Capsules between descaling reminders",
+          "descaling_days": "Days between descaling reminders",
+          "force_brew_button": "Force brew button"
+        }
+      }
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "brewing_started": "Brewing started",
+      "brewing_finished": "Brewing finished",
+      "error_occurred": "Error occurred",
+      "ready": "Machine ready",
+      "standby": "Machine standby",
+      "descaling_needed": "Descaling needed",
+      "water_tank_empty": "Water tank empty"
+    }
+  },
+  "services": {
+    "watch": {
+      "name": "Watch machine",
+      "description": "Poll the machine for a while and return the states seen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry"
+        },
+        "seconds": {
+          "name": "Seconds"
+        }
+      }
+    },
+    "reset_descaling": {
+      "name": "Reset descaling counter",
+      "description": "Clear the brews-since-descaling counter and restart its clock.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry"
+        }
+      }
     }
   }
 }

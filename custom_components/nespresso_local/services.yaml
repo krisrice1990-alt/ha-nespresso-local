@@ -1,0 +1,26 @@
+# Read-only services only. Nespresso Smart also has configure_wifi and
+# send_command; both write to the machine beyond brew/settings, so they
+# are deliberately not offered here.
+watch:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nespresso_local
+    seconds:
+      required: false
+      default: 60
+      selector:
+        number:
+          min: 5
+          max: 1800
+          unit_of_measurement: s
+          mode: box
+reset_descaling:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nespresso_local

@@ -51,7 +51,11 @@ reads: entities stay unknown, `auth_required` is set, and the log
 explains. Use **Reconfigure** on the entry to paste the pairing key
 later; a machine the integration paired with a token of its own
 accepts no other until it is factory reset. Token values are never
-logged or shown in diagnostics.
+logged or shown in diagnostics. If sensors stay unknown, search the
+Home Assistant log for `nespresso`: onboarding, the pairing state
+(none/temporary/final/undefined) behind a refusal, unavailability,
+and the first successful report are all logged at warning/info
+level (.10).
 
 ## Bluetooth and the door lock
 The original handoff wanted local Wi-Fi so Home Assistant's Bluetooth
@@ -69,6 +73,23 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 | Brew button + type/temperature selects | Built, synthetic tests pass | Expert frame; Vertuo brew unproven, see limitation |
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
+
+## Entities, events, options, services (v2026.12.2-local.11)
+Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
+Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
+extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
+versions, recipe count, error list code, milk unit state, shadow data,
+FOTA status/progress), LED-signaling / milk-frother / induction-heating
+binary sensors, brew counters counted from state transitions and
+persisted (brew total, brews since/until descaling, days until
+descaling), a brewing-duration timer sensor, a state-change event
+entity, device triggers (brewing started/finished, error, ready,
+standby, descaling needed, water tank empty), and an options flow
+(scan interval, persistent connection, send TX level, descaling
+capsule/day thresholds, force brew button). Services: `watch`
+(read-only polling) and `reset_descaling`. Nespresso Smart's
+`configure_wifi` and `send_command` services are deliberately not
+offered: they write to the machine beyond brew/settings.
 
 ## Next test
 1. Update in the Marketplace, restart Home Assistant.
@@ -106,4 +127,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.8`.
+`2026.12.2-local.11`.

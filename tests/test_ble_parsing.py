@@ -62,7 +62,7 @@ def test_vertuo_status_power_save_and_high_state():
 def test_barista_status():
     # b0 error bit3; b1 state 1 ready <<2
     s = ble.parse_barista_status(bytes([0b00001000, 1 << 2]))
-    assert s == {"machine_state": "ready", "error_present": True}
+    assert s["machine_state"] == "ready" and s["error_present"] is True
 
 
 def test_machine_info_vertuo():
@@ -187,3 +187,146 @@ def test_resolve_auth_token_supplied_and_invalid():
         "a1b2c3d4e5f60718293a4b5c6d7e8f90") == "8a1b2c3d4e5f6071"
     assert ble.resolve_auth_token("not-a-token") is None
     assert ble.resolve_auth_token("abcd") is None
+
+
+# -- auth sequence (fake GATT client, no hardware) -----------------------
+import asyncio
+
+
+class _FakeGatt:
+    """Venus machine stub: onboard state, TX/CMID writes, status read."""
+
+    def __init__(self, state=0, tx_fails=False, cmid_fails=0,
+                 accepts=True, backend_id="partial"):
+        self.state = state
+        self.tx_fails = tx_fails
+        self.cmid_fails = cmid_fails
+        self.accepts = accepts
+        self.backend_id = backend_id
+        self.is_connected = True
+        self.writes = []
+        self.pair_calls = 0
+        chars = ble.CHARS[ble.FAMILY_VERTUO_NEXT]
+        self._by_uuid = {v: k for k, v in chars.items()}
+
+    async def read_gatt_char(self, uuid):
+        key = self._by_uuid[uuid]
+        if key == "onboard":
+            return bytes([self.state])
+        if key == "status":
+            if self.state in (1, 2) and self.accepts:
+                return bytes([0, 0b10000010, 0])  # ready, lever closed
+            raise Exception("Read not permitted")
+        return b""
+
+    async def write_gatt_char(self, uuid, data, response=True):
+        key = self._by_uuid[uuid]
+        self.writes.append((key, bytes(data)))
+        if key == "pair" and self.tx_fails:
+            raise Exception("TX write refused")
+        if key == "auth":
+            if self.cmid_fails:
+                self.cmid_fails -= 1
+                raise Exception("CMID write refused")
+            if self.state in ble.CMID_UNPAIRED and self.accepts:
+                self.state = 2
+
+    async def pair(self):
+        self.pair_calls += 1
+
+    async def disconnect(self):
+        self.is_connected = False
+
+
+def _auth_client(fake):
+    client = ble.NespressoBleClient(
+        "AA:BB:CC:DD:EE:FF", ble.FAMILY_VERTUO_NEXT, "8a1b2c3d4e5f6071"
+    )
+    client._client = fake
+    return client
+
+
+def test_auth_tx_refused_still_writes_cmid():
+    # Regression (.10): a refused TX-level write used to abort auth
+    # before any CMID write, so the machine could never pair.
+    ble.ONBOARD_RETRY_DELAY = 0
+    fake = _FakeGatt(state=0, tx_fails=True)
+    assert asyncio.run(_auth_client(fake)._authenticate()) is True
+    assert [k for k, _ in fake.writes].count("auth") >= 1
+    assert fake.state == 2
+
+
+def test_auth_onboard_retries_after_cmid_failure():
+    ble.ONBOARD_RETRY_DELAY = 0
+    fake = _FakeGatt(state=0, cmid_fails=1)
+    assert asyncio.run(_auth_client(fake)._authenticate()) is True
+    assert [k for k, _ in fake.writes].count("pair") == 2
+
+
+def test_auth_app_paired_machine_refuses_without_raising():
+    # FINAL with somebody else's token: no onboarding/TX, verify
+    # refused, False returned (caller reports auth_required).
+    fake = _FakeGatt(state=2, accepts=False)
+    assert asyncio.run(_auth_client(fake)._authenticate()) is False
+    assert "pair" not in [k for k, _ in fake.writes]
+
+
+def test_op_never_pairs_on_local_adapter():
+    # BlueZ raises link security itself; pair() there only fails and
+    # masks the read. A bleak typed code must not trigger it.
+    fake = _FakeGatt(backend_id="bluez_dbus")
+    client = _auth_client(fake)
+    err = Exception("insufficient authentication")
+    err.code = 5
+
+    async def refused():
+        raise err
+
+    try:
+        asyncio.run(client._op(refused))
+        raise AssertionError("should have raised")
+    except Exception as raised:
+        assert raised is err
+    assert fake.pair_calls == 0
+    assert ble._att_code(err) is None
+
+
+def test_op_pairs_once_through_proxy_on_att_error():
+    fake = _FakeGatt(backend_id="partial")
+    client = _auth_client(fake)
+    calls = []
+
+    class _ProxyError(Exception):
+        pass
+
+    cause = Exception("proxy")
+    cause.error = type("E", (), {"error": 5})()
+    err = _ProxyError("insufficient authentication")
+    err.__cause__ = cause
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise err
+        return b"ok"
+
+    assert asyncio.run(client._op(flaky)) == b"ok"
+    assert fake.pair_calls == 1
+
+
+def test_async_status_reconnects_once_on_auth_refusal():
+    client = _auth_client(_FakeGatt())
+    results = [
+        ble.BleStatus(host="x", reachable=True, auth_required=True),
+        ble.BleStatus(host="x", reachable=True, machine_state="ready"),
+    ]
+    calls = []
+
+    async def fake_connect_and_read():
+        calls.append(1)
+        return results[len(calls) - 1]
+
+    client._connect_and_read = fake_connect_and_read
+    status = asyncio.run(client.async_status())
+    assert status.machine_state == "ready"
+    assert len(calls) == 2
