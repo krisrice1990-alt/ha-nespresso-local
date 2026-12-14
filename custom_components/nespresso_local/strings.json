@@ -1,0 +1,1 @@
+{"config":{"abort":{"already_configured":"This machine is already configured"},"error":{"host_required":"Host is required"},"step":{"user":{"data":{"host":"Host / IP address"},"description":"Enter the machine IP address or hostname on your local network.","title":"Nespresso Local WiFi"}}}}
