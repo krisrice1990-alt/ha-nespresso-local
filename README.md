@@ -74,7 +74,7 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.11)
+## Entities, events, options, services (v2026.12.2-local.13)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -134,4 +134,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.11`.
+`2026.12.2-local.13`.

@@ -174,12 +174,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         return device.id if device else None
 
     async def _async_ble_update(self) -> NespressoMachineData:
-        client = NespressoBleClient(
-            self.address,
-            self.family,
-            auth_token=self._auth_token,
-            device_provider=self._ble_device,
-        )
+        client = self._client()
         try:
             status = await client.async_status()
         except BleUnavailable as err:
@@ -271,14 +266,24 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         )
 
 
-    # -- explicit user actions (button/select/number only) --------------
+    # -- BLE client factory (polling and explicit actions) -------------
     def _client(self) -> NespressoBleClient:
+        """Build a BLE client the same way for polls and actions.
+
+        Polling, brew, settings (number/select/button) and services
+        must all go through here so every session gets the Home
+        Assistant Bluetooth device provider; without it
+        NespressoBleClient._connect() can only raise
+        "not seen by Bluetooth".
+        """
         if not self.address:
             raise BleUnavailable("no Bluetooth address for this entry")
         return NespressoBleClient(
             self.address, self.family,
             auth_token=self._auth_token, device_provider=self._ble_device,
         )
+
+    # -- explicit user actions (button/select/number/service only) ------
 
     async def async_brew(self):
         """Brew with the selected type/temperature. Button press only."""
