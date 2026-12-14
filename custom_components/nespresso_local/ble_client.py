@@ -61,8 +61,8 @@ CHARS: dict[str, dict[str, str]] = {
         "recipe_info": "65243a49-0253-11e7-93ae-92361f002671",
         "recipe_selection": "65243a19-0253-11e7-93ae-92361f002671",
         "language": "65243a1a-0253-11e7-93ae-92361f002671",
-        "command_req": "65243a42-0253-11e7-93ae-92361f002671",
-        "command_rsp": "65243a52-0253-11e7-93ae-92361f002671",
+        "command_req": "65243a29-0253-11e7-93ae-92361f002671",
+        "command_rsp": "65243a39-0253-11e7-93ae-92361f002671",
     },
     FAMILY_VERTUO_NEXT: {
         "status": "06aa3a12-f22a-11e3-9daa-0002a5d5c51b",
@@ -75,6 +75,9 @@ CHARS: dict[str, dict[str, str]] = {
         "error_selection": "06aa3a13-f22a-11e3-9daa-0002a5d5c51b",
         "error_info": "06aa3a23-f22a-11e3-9daa-0002a5d5c51b",
         "wifi_current": "06aa3a29-f22a-11e3-9daa-0002a5d5c51b",
+        "wifi_setup": "06aa3a19-f22a-11e3-9daa-0002a5d5c51b",
+        "wifi_scan_select": "06aa3a39-f22a-11e3-9daa-0002a5d5c51b",
+        "wifi_scan_result": "06aa3a49-f22a-11e3-9daa-0002a5d5c51b",
         "iot_market": "06aa3a79-f22a-11e3-9daa-0002a5d5c51b",
         "caps_counter": "06aa3a15-f22a-11e3-9daa-0002a5d5c51b",
         "user_settings": "06aa3a44-f22a-11e3-9daa-0002a5d5c51b",
@@ -410,6 +413,86 @@ def parse_caps_counter(data: bytes) -> int:
     if len(data) < 2:
         raise ValueError("capsule counter needs >= 2 bytes")
     return _u16be(data, 0)
+
+
+# --- Wi-Fi setup / scan / raw command (services, explicit call only) ---
+# Frame layout from ble-protocol.md / official app, same as Nespresso
+# Smart's configure_wifi: market code first, then the 119-byte setup
+# frame (DHCP, SSID at 1..32, security at 33, passphrase at 34..97,
+# connection index at 118). Passphrase is never logged.
+WIFI_SECURITY_TYPES = {"open": 0, "wep": 1, "wpa": 2, "wpa2": 3,
+                       "wpa_enterprise": 5, "wpa3": 6, "wpa2_wpa3": 7}
+WIFI_SECURITY_NAMES = {v: k for k, v in WIFI_SECURITY_TYPES.items()}
+WIFI_SETUP_FRAME_LEN = 119
+WIFI_SCAN_MAX_ENTRIES = 30
+WIFI_SCAN_END = 0xFF
+COMMAND_CHANNELS = {  # family -> (command char key, response char key)
+    FAMILY_BARISTA: ("command_req", "command_rsp"),
+    FAMILY_VERTUO_NEXT: ("command_req", "command_rsp"),
+    FAMILY_VMINI: ("fota_command", "fota_status"),
+}
+MAX_COMMAND_PAYLOAD = 64
+
+
+def build_wifi_setup_frame(ssid: str, password: str, security_type: int,
+                           connection_index: int = 255) -> bytes:
+    """119-byte CHAR_WIFI_SETUP payload for a DHCP network.
+
+    Lengths are refused, never truncated: an over-long SSID/passphrase
+    would overwrite the next field on a real machine.
+    """
+    ssid_b, key_b = ssid.encode("utf-8"), password.encode("utf-8")
+    if not 1 <= len(ssid_b) <= 32:
+        raise ValueError(f"SSID must be 1 to 32 bytes, got {len(ssid_b)}")
+    if len(key_b) > 64:
+        raise ValueError(f"Passphrase must be at most 64 bytes, got {len(key_b)}")
+    if security_type not in WIFI_SECURITY_NAMES:
+        raise ValueError(f"Unknown security type: {security_type}")
+    if not 0 <= connection_index <= 255:
+        raise ValueError(f"Connection index out of range: {connection_index}")
+    frame = bytearray(WIFI_SETUP_FRAME_LEN)  # byte 0 = 0 (DHCP)
+    frame[1:1 + len(ssid_b)] = ssid_b
+    frame[33] = security_type
+    frame[34:34 + len(key_b)] = key_b
+    frame[118] = connection_index
+    return bytes(frame)
+
+
+def validate_market(market: str) -> str:
+    code = (market or "").strip().upper()
+    if len(code) != 2 or not code.isascii() or not code.isalpha():
+        raise ValueError(f"Market must be two ASCII letters, got {market!r}")
+    return code
+
+
+def parse_wifi_scan_entry(data: bytes) -> dict | None:
+    """One scan-result entry, or None at the end sentinel (42 bytes:
+    security, SSID 1-32, signal 33-34 BE signed, index 35, BSSID)."""
+    if len(data) < 36:
+        raise ValueError(f"WiFi scan entry requires >= 36 bytes, got {len(data)}")
+    ssid = data[1:33].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+    if data[0] == WIFI_SCAN_END and not ssid:
+        return None
+    return {"ssid": ssid,
+            "security": WIFI_SECURITY_NAMES.get(data[0], "unknown"),
+            "security_type": data[0],
+            "signal_strength": int.from_bytes(data[33:35], "big", signed=True),
+            "connection_index": data[35]}
+
+
+def parse_command_payload(text: str) -> bytes:
+    """Hex payload for send_command; spaces/colons tolerated."""
+    cleaned = (text or "").replace(" ", "").replace(":", "")
+    try:
+        payload = bytes.fromhex(cleaned)
+    except ValueError as err:
+        raise ValueError(f"payload is not hex: {text}") from err
+    if not payload:
+        raise ValueError("payload is empty")
+    if len(payload) > MAX_COMMAND_PAYLOAD:
+        raise ValueError(
+            f"payload too long: {len(payload)} bytes (max {MAX_COMMAND_PAYLOAD})")
+    return payload
 
 
 @dataclass
@@ -1063,3 +1146,97 @@ class NespressoBleClient:
         VMini FOTA check). Explicit entity action only."""
         char = CHARS[self.family][char_key]
         await self._session(lambda: self._write(char, data))
+    async def async_scan_wifi(self) -> list[dict]:
+        """Networks the machine can see (Vertuo only, like reference)."""
+        if self.family != FAMILY_VERTUO_NEXT:
+            raise BleUnavailable("WiFi setup is only supported on Vertuo machines")
+        chars = CHARS[self.family]
+
+        async def action():
+            networks = []
+            for index in range(WIFI_SCAN_MAX_ENTRIES):
+                await self._write(chars["wifi_scan_select"],
+                                  index.to_bytes(2, "little"))
+                await asyncio.sleep(0.2)
+                entry = parse_wifi_scan_entry(
+                    await self._read(chars["wifi_scan_result"]))
+                if entry is None:
+                    break
+                networks.append(entry)
+            return networks
+
+        return await self._session(action)
+
+    async def async_configure_wifi(self, market: str, ssid: str,
+                                   password: str, security_type: int,
+                                   connection_index: int = 255) -> dict:
+        """Put the machine on a Wi-Fi network, app sequence: market
+        code first, then setup frame; read back current Wi-Fi status.
+        Explicit service call only; password never logged/returned."""
+        if self.family != FAMILY_VERTUO_NEXT:
+            raise BleUnavailable("WiFi setup is only supported on Vertuo machines")
+        code = validate_market(market)
+        frame = build_wifi_setup_frame(ssid, password, security_type,
+                                       connection_index)
+        chars = CHARS[self.family]
+
+        async def action():
+            await self._write(chars["iot_market"], code.encode("ascii"))
+            await self._write(chars["wifi_setup"], frame)
+            _LOGGER.info("WiFi credentials for %s written to %s, "
+                         "watch the WiFi status sensor", ssid, self.address)
+            raw = await self._read_optional(chars["wifi_current"])
+            return parse_wifi_current(raw) if raw else {}
+
+        return await self._session(action)
+
+    async def async_send_command(self, payload: bytes) -> dict:
+        """Raw frame to the family command characteristic, explicit
+        service call only; report what came back (reference record)."""
+        channel = COMMAND_CHANNELS.get(self.family)
+        if channel is None:
+            raise BleUnavailable(f"{self.family} has no command channel")
+        chars = CHARS[self.family]
+        cmd_uuid, rsp_uuid = chars[channel[0]], chars[channel[1]]
+        record = {"request": payload.hex(),
+                  "command_characteristic": cmd_uuid,
+                  "response_characteristic": rsp_uuid,
+                  "subscribed": False, "write": None,
+                  "notifications": {}, "response": None}
+
+        async def action():
+            answer: asyncio.Future = asyncio.get_running_loop().create_future()
+
+            def on_notify(_sender, data):
+                record["notifications"][rsp_uuid] = bytes(data).hex()
+                if not answer.done() and any(data):
+                    answer.set_result(bytes(data))
+
+            try:
+                await self._op(lambda: self._client.start_notify(
+                    rsp_uuid, on_notify))
+                record["subscribed"] = True
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Command response subscribe failed: %s", err)
+            try:
+                await self._write(cmd_uuid, payload)  # written once only
+                record["write"] = "accepted"
+                if record["subscribed"]:
+                    try:
+                        rsp = await asyncio.wait_for(answer, 10.0)
+                        record["response"] = rsp.hex()
+                    except TimeoutError:
+                        pass  # accepted, machine said nothing
+            except Exception as err:  # noqa: BLE001
+                record["write"] = f"refused: {err}"
+                raise
+            finally:
+                if record["subscribed"]:
+                    try:
+                        await self._client.stop_notify(rsp_uuid)
+                    except Exception:  # noqa: BLE001
+                        pass
+            return record
+
+        return await self._session(action)
+

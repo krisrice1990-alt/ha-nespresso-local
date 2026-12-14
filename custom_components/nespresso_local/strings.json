@@ -245,6 +245,60 @@
           "name": "Config entry"
         }
       }
+    },
+    "scan_wifi": {
+      "name": "Scan for WiFi networks",
+      "description": "Ask the machine which WiFi networks it can see. The machine does the scanning, not Home Assistant, so the list is what the machine can reach.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Machine",
+          "description": "The Nespresso machine to act on."
+        }
+      }
+    },
+    "configure_wifi": {
+      "name": "Configure WiFi",
+      "description": "Put the machine on a WiFi network. The passphrase is sent to the machine in clear, exactly as the official Nespresso app sends it. Watch the WiFi status sensor for the result.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Machine",
+          "description": "The Nespresso machine to act on."
+        },
+        "market": {
+          "name": "Market",
+          "description": "Two-letter country code, for example GB. The machine will not reach Nespresso's servers without it."
+        },
+        "ssid": {
+          "name": "Network name",
+          "description": "The SSID to join, at most 32 bytes."
+        },
+        "password": {
+          "name": "Passphrase",
+          "description": "At most 64 bytes. Leave empty for an open network."
+        },
+        "security": {
+          "name": "Security",
+          "description": "The network's security type."
+        },
+        "connection_index": {
+          "name": "Connection index",
+          "description": "Echo the index from a scan result. Leave at 255 when typing the network in by hand."
+        }
+      }
+    },
+    "send_command": {
+      "name": "Send a raw command",
+      "description": "Write a raw frame to the machine's command characteristic and report what came back. A debugging tool: it says what both characteristics offer and whether the machine could answer at all, which is what tells a refused command apart from one the machine cannot acknowledge.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Machine",
+          "description": "The Nespresso machine to act on."
+        },
+        "payload": {
+          "name": "Payload",
+          "description": "The frame to write, as hex. Example 03050704000000000002000000000000000000, a Vertuo lungo at medium temperature."
+        }
+      }
     }
   }
 }

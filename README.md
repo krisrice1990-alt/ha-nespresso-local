@@ -86,10 +86,17 @@ descaling), a brewing-duration timer sensor, a state-change event
 entity, device triggers (brewing started/finished, error, ready,
 standby, descaling needed, water tank empty), and an options flow
 (scan interval, persistent connection, send TX level, descaling
-capsule/day thresholds, force brew button). Services: `watch`
-(read-only polling) and `reset_descaling`. Nespresso Smart's
-`configure_wifi` and `send_command` services are deliberately not
-offered: they write to the machine beyond brew/settings.
+capsule/day thresholds, force brew button). Services (all admin-only, like Nespresso Smart): `watch`,
+`reset_descaling`, `scan_wifi` (networks the machine can see),
+`configure_wifi`, and `send_command`.
+
+Safety: `configure_wifi` changes the machine's network — only call it
+with the SSID/passphrase of a network you actually want it on (the
+passphrase is sent to the machine in clear, exactly as the official
+app sends it, and is never logged). `send_command` writes a raw hex
+frame to the machine's command characteristic: advanced/debugging
+only, a frame can brew or change settings, so only send frames you
+understand.
 
 ## Next test
 1. Update in the Marketplace, restart Home Assistant.

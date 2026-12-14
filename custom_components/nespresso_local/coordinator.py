@@ -85,6 +85,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         # (same arrangement as Nespresso Smart).
         self.brew_type = "espresso"
         self.brew_temperature = "medium"
+        self.last_command = None
         self._ble_lock = asyncio.Lock()  # one BLE session at a time
 
     def _ble_device(self):
@@ -303,3 +304,22 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         async with self._ble_lock:
             await self._client().async_write_raw(char_key, data)
         await self.async_request_refresh()
+
+    async def async_scan_wifi(self):
+        async with self._ble_lock:
+            return await self._client().async_scan_wifi()
+
+    async def async_configure_wifi(self, market, ssid, password,
+                                   security_type, connection_index=255):
+        async with self._ble_lock:
+            result = await self._client().async_configure_wifi(
+                market, ssid, password, security_type, connection_index)
+        await self.async_request_refresh()
+        return result
+
+    async def async_send_command(self, payload: bytes):
+        async with self._ble_lock:
+            record = await self._client().async_send_command(payload)
+        self.last_command = record
+        await self.async_request_refresh()
+        return record

@@ -1,6 +1,69 @@
-# Read-only services only. Nespresso Smart also has configure_wifi and
-# send_command; both write to the machine beyond brew/settings, so they
-# are deliberately not offered here.
+scan_wifi:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nespresso_local
+
+configure_wifi:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nespresso_local
+    market:
+      required: true
+      example: GB
+      selector:
+        text:
+    ssid:
+      required: true
+      example: MyNetwork
+      selector:
+        text:
+    password:
+      required: false
+      example: hunter2
+      selector:
+        text:
+          type: password
+    security:
+      required: false
+      default: wpa2
+      selector:
+        select:
+          options:
+            - open
+            - wep
+            - wpa
+            - wpa2
+            - wpa_enterprise
+            - wpa3
+            - wpa2_wpa3
+    connection_index:
+      required: false
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+
+send_command:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nespresso_local
+    payload:
+      required: true
+      example: "03050704000000000002000000000000000000"
+      selector:
+        text:
+
 watch:
   fields:
     config_entry_id:
@@ -17,6 +80,7 @@ watch:
           max: 1800
           unit_of_measurement: s
           mode: box
+
 reset_descaling:
   fields:
     config_entry_id:

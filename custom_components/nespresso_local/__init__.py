@@ -46,24 +46,33 @@ async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 def _register_services(hass: HomeAssistant) -> None:
-    """Read-only services (watch, reset_descaling), modelled on
-    Nespresso Smart's watch. Its configure_wifi/send_command write to
-    the machine beyond brew/settings and are deliberately omitted."""
+    """Services modelled on Nespresso Smart: watch, reset_descaling,
+    scan_wifi, configure_wifi, send_command. All admin-only, like the
+    reference: they rewrite the machine's network, write raw frames,
+    hold the machine connected, or list nearby networks."""
     if hass.services.has_service(DOMAIN, "watch"):
         return
     import asyncio as _asyncio
 
     import voluptuous as vol
     from homeassistant.core import ServiceCall, SupportsResponse
+    from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
     from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.service import async_register_admin_service
+
+    from .ble_client import WIFI_SECURITY_TYPES, parse_command_payload
 
     def _coordinator(call: ServiceCall):
-        return hass.data.get(DOMAIN, {}).get(call.data["config_entry_id"])
+        coordinator = hass.data.get(DOMAIN, {}).get(
+            call.data["config_entry_id"])
+        if coordinator is None:
+            raise ServiceValidationError(
+                "No Nespresso machine is loaded under "
+                f"{call.data['config_entry_id']}")
+        return coordinator
 
     async def _watch(call: ServiceCall):
         coordinator = _coordinator(call)
-        if coordinator is None:
-            return {"error": "unknown config entry"}
         seconds = int(call.data.get("seconds", 60))
         seen = []
         deadline = _asyncio.get_event_loop().time() + seconds
@@ -76,18 +85,70 @@ def _register_services(hass: HomeAssistant) -> None:
         return {"states": seen}
 
     async def _reset(call: ServiceCall):
-        coordinator = _coordinator(call)
-        if coordinator is not None:
-            coordinator.async_reset_descaling()
+        _coordinator(call).async_reset_descaling()
 
-    hass.services.async_register(
-        DOMAIN, "watch", _watch,
+
+    async def _scan_wifi(call: ServiceCall):
+        coordinator = _coordinator(call)
+        try:
+            networks = await coordinator.async_scan_wifi()
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"WiFi scan failed: {err}") from err
+        return {"networks": networks}
+
+    async def _configure_wifi(call: ServiceCall):
+        coordinator = _coordinator(call)
+        try:
+            await coordinator.async_configure_wifi(
+                call.data["market"], call.data["ssid"],
+                call.data["password"],
+                WIFI_SECURITY_TYPES[call.data["security"]],
+                call.data["connection_index"])
+        except ValueError as err:  # SSID/passphrase/market validation
+            raise ServiceValidationError(str(err)) from err
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"WiFi setup failed: {err}") from err
+
+    async def _send_command(call: ServiceCall):
+        coordinator = _coordinator(call)
+        try:
+            payload = parse_command_payload(call.data["payload"])
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        try:
+            record = await coordinator.async_send_command(payload)
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Command failed: {err}") from err
+        return dict(record or {})
+
+    async_register_admin_service(
+        hass, DOMAIN, "scan_wifi", _scan_wifi,
+        schema=vol.Schema({vol.Required("config_entry_id"): cv.string}),
+        supports_response=SupportsResponse.ONLY)
+    async_register_admin_service(
+        hass, DOMAIN, "configure_wifi", _configure_wifi,
+        schema=vol.Schema({
+            vol.Required("config_entry_id"): cv.string,
+            vol.Required("market"): vol.All(cv.string, vol.Length(min=2, max=2)),
+            vol.Required("ssid"): cv.string,
+            vol.Optional("password", default=""): cv.string,
+            vol.Optional("security", default="wpa2"):
+                vol.In(sorted(WIFI_SECURITY_TYPES)),
+            vol.Optional("connection_index", default=255):
+                vol.All(vol.Coerce(int), vol.Range(min=0, max=255))}))
+    async_register_admin_service(
+        hass, DOMAIN, "send_command", _send_command,
+        schema=vol.Schema({vol.Required("config_entry_id"): cv.string,
+                           vol.Required("payload"): cv.string}),
+        supports_response=SupportsResponse.ONLY)
+    async_register_admin_service(
+        hass, DOMAIN, "watch", _watch,
         schema=vol.Schema({vol.Required("config_entry_id"): cv.string,
                            vol.Optional("seconds", default=60):
                                vol.All(vol.Coerce(int), vol.Range(5, 1800))}),
         supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(
-        DOMAIN, "reset_descaling", _reset,
+    async_register_admin_service(
+        hass, DOMAIN, "reset_descaling", _reset,
         schema=vol.Schema({vol.Required("config_entry_id"): cv.string}))
 
 
