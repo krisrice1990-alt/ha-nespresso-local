@@ -1,11 +1,13 @@
 {
   "config": {
     "abort": {
-      "already_configured": "This machine is already configured"
+      "already_configured": "Machine is already configured.",
+      "bluetooth_only": "This integration discovers machines via Bluetooth automatically. Ensure Bluetooth is enabled and the machine is powered on.",
+      "reconfigure_successful": "Reconfiguration was successful"
     },
     "error": {
       "host_required": "Host is required",
-      "invalid_auth_token": "That does not look like a pairing key (32 hex characters) or CMID (16 hex characters). Leave it empty if you do not have one."
+      "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture."
     },
     "step": {
       "pick": {
@@ -23,10 +25,17 @@
         }
       },
       "bluetooth_confirm": {
-        "title": "{name}",
-        "description": "Found your coffee maker over Bluetooth. If the Nespresso app already paired it, paste the pairing key from your Nespresso account so it will report status. Leave empty to try without one.",
+        "title": "Confirm Nespresso Machine",
+        "description": "Found {name}. Leave this empty on a machine that has never been paired and the integration generates its own token. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account so both keep working, or the 16 character auth token from a Bluetooth capture.",
         "data": {
-          "auth_token": "Auth token / pairing key (optional)"
+          "auth_token": "Auth token or pairing key (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the auth token",
+        "description": "Paste the 32 character pairing key from your Nespresso account, or the 16 character auth token from a Bluetooth capture. It replaces the token stored for {name}. A machine the integration paired with a token of its own accepts no other until it is factory reset, so keep that one.",
+        "data": {
+          "auth_token": "Auth token or pairing key"
         }
       }
     }

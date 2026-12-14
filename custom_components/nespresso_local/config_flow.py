@@ -2,9 +2,10 @@
 
 Only the coffee maker is ever shown: advertisements must carry a
 Nespresso service UUID (or Nespresso/Vertuo name). Confirm step takes an
-optional auth token (pairing key from the Nespresso account, or 16-hex
-CMID); without one, no token is written and protected reads may be
-refused until a token is supplied.
+optional auth token, with the same wording and behaviour as Nespresso
+Smart: empty on a never-paired machine generates our own token and
+onboarding writes it; a machine the app paired needs its 32-char
+pairing key (or 16-char CMID) pasted so both keep working.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST as HA_CONF_HOST
 from homeassistant.helpers import selector
 
-from .ble_client import FAMILY_NAMES, family_from_service_uuids, normalize_auth_token
+from .ble_client import FAMILY_NAMES, family_from_service_uuids, normalize_auth_token, resolve_auth_token
 from .client import DiscoveredMachine, async_discover
 from .const import CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_FAMILY, CONF_NAME, DOMAIN
 
@@ -61,24 +62,49 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_bluetooth_confirm(self, user_input=None):
         errors = {}
         if user_input is not None:
-            token = (user_input.get(CONF_AUTH_TOKEN) or "").strip()
-            auth = normalize_auth_token(token) if token else None
-            if token and auth is None:
+            # Empty = never paired: generate our own token (stored in
+            # the entry, onboarded on first poll), like Nespresso Smart.
+            auth = resolve_auth_token(user_input.get(CONF_AUTH_TOKEN))
+            if auth is None:
                 errors[CONF_AUTH_TOKEN] = "invalid_auth_token"
             else:
                 data = {
                     CONF_ADDRESS: self._ble_address,
                     CONF_FAMILY: self._ble_family,
                     CONF_NAME: self._ble_name,
+                    CONF_AUTH_TOKEN: auth,
                 }
-                if auth:
-                    data[CONF_AUTH_TOKEN] = auth
                 return self.async_create_entry(title=self._ble_name, data=data)
         return self.async_show_form(
             step_id="bluetooth_confirm",
             description_placeholders={"name": self._ble_name},
-            data_schema=vol.Schema(
-                {vol.Optional(CONF_AUTH_TOKEN, default=""): str}
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Optional(CONF_AUTH_TOKEN, default=""): str}),
+                user_input,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Replace the stored auth token, like Nespresso Smart."""
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            auth = normalize_auth_token(user_input.get(CONF_AUTH_TOKEN) or "")
+            if auth is None:
+                errors[CONF_AUTH_TOKEN] = "invalid_auth_token"
+            else:
+                data = {**entry.data, CONF_AUTH_TOKEN: auth}
+                if entry.update_listeners:
+                    return self.async_update_and_abort(entry, data=data)
+                return self.async_update_reload_and_abort(entry, data=data)
+        return self.async_show_form(
+            step_id="reconfigure",
+            description_placeholders={
+                "name": entry.data.get(CONF_NAME) or entry.title
+            },
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Required(CONF_AUTH_TOKEN): str}), user_input
             ),
             errors=errors,
         )

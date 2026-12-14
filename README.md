@@ -37,14 +37,21 @@ Built 2026-12-14 following the For Uncle handoff. **Prototype, live verification
   cup-volume setting, so none is offered.
 
 ## Auth token
-Protected Bluetooth reads need the CMID token the machine holds. If the
-Nespresso app already paired the machine, paste the pairing key from
-your Nespresso account (32 hex chars) or the CMID (16 hex chars) in the
-confirm step. Leave it empty to try without one — if the machine
-refuses, entities stay unknown and the log says a token is needed.
-A machine only accepts a new token while unpaired; a machine paired to
-a different token needs that token or a factory reset. No token is ever
-generated or written without you supplying it.
+Setup matches Nespresso Smart. The confirm step ("Confirm Nespresso
+Machine") says: leave the auth token empty on a machine that has never
+been paired and the integration generates its own token; if the
+Nespresso app already paired this machine, paste the 32 character
+pairing key from your Nespresso account so both keep working, or the
+16 character auth token from a Bluetooth capture. Just hit Submit with
+it empty on a never-paired machine — the generated token is stored in
+the config entry and written to the machine on first connect
+(TX-level request, CMID, poll onboard state, the app's sequence).
+A machine paired to a different token keeps that token and refuses
+reads: entities stay unknown, `auth_required` is set, and the log
+explains. Use **Reconfigure** on the entry to paste the pairing key
+later; a machine the integration paired with a token of its own
+accepts no other until it is factory reset. Token values are never
+logged or shown in diagnostics.
 
 ## Bluetooth and the door lock
 The original handoff wanted local Wi-Fi so Home Assistant's Bluetooth
@@ -68,7 +75,9 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 2. Wake the coffee maker, keep it in Bluetooth range.
 3. Settings -> Devices & services -> Add integration ->
    "Nespresso Smart Local" (or accept it under Discovered).
-4. Confirm, pasting the pairing key if you have it.
+4. "Confirm Nespresso Machine": leave the token empty and hit Submit
+   if the machine was never paired (a token is generated for you);
+   paste the 32 character pairing key if the app already paired it.
 5. Check the entities: machine state, water, firmware, Wi-Fi status.
    Send back what they show, or the log lines if auth is refused.
 6. Brew test: cup under spout, fresh capsule, lever closed, machine

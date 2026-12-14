@@ -162,3 +162,28 @@ def test_caps_counter_encode_decode():
         raise AssertionError("overflow")
     except ValueError:
         pass
+
+
+def test_generate_auth_token():
+    tokens = {ble.generate_auth_token() for _ in range(50)}
+    assert len(tokens) == 50  # random, not a constant
+    for token in tokens:
+        assert len(token) == 16 and token[0] == "8"  # CMID marker nibble
+        assert set(token) <= set("0123456789abcdef")
+        assert ble.normalize_auth_token(token) == token
+
+
+def test_resolve_auth_token_empty_generates():
+    # Empty confirm field (never paired) -> generated token, stored.
+    for empty in ("", "   ", None):
+        token = ble.resolve_auth_token(empty)
+        assert token is not None and len(token) == 16 and token[0] == "8"
+    assert ble.resolve_auth_token("") != ble.resolve_auth_token("")
+
+
+def test_resolve_auth_token_supplied_and_invalid():
+    assert ble.resolve_auth_token("8a1b2c3d4e5f6071") == "8a1b2c3d4e5f6071"
+    assert ble.resolve_auth_token(
+        "a1b2c3d4e5f60718293a4b5c6d7e8f90") == "8a1b2c3d4e5f6071"
+    assert ble.resolve_auth_token("not-a-token") is None
+    assert ble.resolve_auth_token("abcd") is None

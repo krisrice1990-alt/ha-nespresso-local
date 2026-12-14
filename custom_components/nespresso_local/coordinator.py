@@ -79,7 +79,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             self._warned_auth = True
             _LOGGER.warning(
                 "Coffee maker %s needs a valid auth token before it will "
-                "report status. Re-add it and paste the pairing key from "
+                "report status. Use Reconfigure to paste the pairing key from "
                 "your Nespresso account, or factory reset the machine.",
                 self.address,
             )

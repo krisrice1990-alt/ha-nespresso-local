@@ -4,12 +4,14 @@ Modelled on renaudallard/homeassistant_nespresso_smart v2026.12.2 and its
 docs/ble-protocol.md (byte layouts verified there against the official
 app). This is our own implementation, not a copy: discovery by advertised
 service UUID, connect through Home Assistant's Bluetooth stack (adapter or
-proxy), authenticate with a user-supplied CMID token if one is given, then
+proxy), authenticate with a CMID token (user-supplied pairing key/token, or one
+the integration generates itself for a never-paired machine, exactly as
+Nespresso Smart does), then
 read status/info/Wi-Fi characteristics. Brew and settings writes happen
 only from explicit entity actions (button press / select / number set),
 never automatically or at startup; no cleaning/descaling commands. The
 only other writes are the auth token (CMID / machine token) and, when
-onboarding an unpaired machine with that user-supplied token, the
+onboarding an unpaired machine with that token, the
 TX-level pairing request the official app sends first.
 """
 from __future__ import annotations
@@ -18,6 +20,7 @@ import asyncio
 import binascii
 import logging
 import re
+import secrets
 from dataclasses import dataclass
 
 from .client import MachineStatus
@@ -141,6 +144,28 @@ def normalize_auth_token(text: str) -> str | None:
     if len(key) == 32:
         return "8" + key[:15]
     return None
+
+
+def generate_auth_token() -> str:
+    """Random CMID for a never-paired machine, as Nespresso Smart does.
+
+    Every CMID the official app writes starts with nibble 8 (format
+    marker); firmware can reject a token without it, so generated tokens
+    carry it too: "8" + 15 random hex chars.
+    """
+    return "8" + secrets.token_hex(8)[1:]
+
+
+def resolve_auth_token(text: str | None) -> str | None:
+    """Token to store for the confirm step, matching Nespresso Smart.
+
+    Empty -> generate our own token (machine never paired; onboarding
+    writes it). 16/32 hex -> normalized CMID. Anything else -> None,
+    so the form can flag invalid_auth_token.
+    """
+    if not (text or "").strip():
+        return generate_auth_token()
+    return normalize_auth_token(text)
 
 
 def _bit(byte: int, pos: int) -> bool:
@@ -422,10 +447,14 @@ class NespressoBleClient:
 
     # -- auth -----------------------------------------------------------
     async def _authenticate(self) -> bool:
-        """Write the user-supplied token; onboard first if machine is unpaired.
+        """Write our token; onboard first if machine is unpaired.
 
-        No token supplied -> no writes at all; protected reads may then be
-        refused, which the caller reports as auth_required, not healthy.
+        The token is user-supplied or generated at setup for a
+        never-paired machine. Onboarding (TX-level -> CMID -> poll
+        onboard state) runs only while the machine holds no usable
+        token; a machine paired to a different token keeps it, the
+        verify read is refused, and the caller reports auth_required
+        with a clear log error instead of fake-healthy fields.
         """
         if not self.auth_token:
             return False
