@@ -44,7 +44,13 @@ is no acknowledgement checkbox.
   port-probed is the one you entered/confirmed, a DHCP/zeroconf
   candidate, or the Wi-Fi address the machine itself reports.
 - Handles unavailable-at-startup, sleep/reconnect, reload/unload.
-  Unknown stays unknown, never fake-healthy.
+  Unknown stays unknown, never fake-healthy. Machine setup does
+  **not** wait for the first Bluetooth read: platforms/entities set
+  up unavailable and the initial refresh runs as a cancellable
+  background task (cancelled on unload), so a slow/asleep machine
+  cannot hold up Home Assistant startup or adding the machine.
+  Entities and capability-dependent entities update when that
+  refresh (or a later poll) succeeds.
 - **Brew + settings, the Nespresso Smart way**: Brew button with brew-type (ristretto/espresso/lungo/
   hot water/americano) and temperature (low/medium/high) selects,
   shown only on an identified Expert (the only model known to brew
@@ -122,7 +128,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.23)
+## Entities, events, options, services (v2026.12.2-local.24)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -152,6 +158,11 @@ counter, milk unit) are added when a later refresh first shows
 support, so a machine asleep at startup gains them on recovery
 without a reload; the device model/name come from the known
 family/platform and discovered machine name.
+Live acceptance is still pending: simulated tests prove setup
+returns while a refresh is stalled and unload cancels it, but the
+actual Discovered-card appearance, Submit-to-close timing, and
+machine reads in the target Home Assistant still need live
+verification — they are not claimed proven here.
 Transport Reachable is diagnostic only: if authenticated machine status
 cannot be read (auth, encryption, unavailable, or the LAN port probe),
 the coordinator update fails and machine entities are unavailable rather
@@ -213,4 +224,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Local", version
-`2026.12.2-local.23`.
+`2026.12.2-local.24`.

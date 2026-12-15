@@ -9,6 +9,9 @@ machine, as Nespresso Smart does). Live verification pending.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -16,7 +19,15 @@ from .ble_client import generate_auth_token, normalize_auth_token
 from .const import CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_INSTANCE, DOMAIN
 from .coordinator import NespressoCoordinator
 
+_LOGGER = logging.getLogger(__name__)
+
 PLATFORMS = ["binary_sensor", "button", "event", "number", "select", "sensor"]
+
+# Initial machine refresh per entry, owned here so unload can cancel
+# and await it. Setup never awaits it: a stalled Bluetooth
+# transaction must not hold up Home Assistant startup or the
+# machine-confirm Submit that created the entry.
+_INITIAL_REFRESH_TASKS: dict[str, asyncio.Task] = {}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -37,11 +48,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, data=data)
     coordinator = NespressoCoordinator(
         hass, data, options=dict(entry.options), entry_id=entry.entry_id)
+    # No machine data yet: entities start unavailable/unknown, not
+    # fake-healthy, until the first background refresh succeeds.
+    coordinator.last_update_success = False
     try:
+        # Local storage only, no machine I/O; counters must be
+        # loaded before entities read them.
         await coordinator.async_load_counters()
-        # Tolerate asleep/unavailable at startup: a failed first
-        # update leaves entities unavailable, not setup failed.
-        await coordinator.async_refresh()
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
         _register_services(hass)
         entry.async_on_unload(entry.add_update_listener(_options_updated))
@@ -51,7 +64,51 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         await coordinator.async_close()
         raise
+    # First machine read runs in the background, owned and
+    # cancellable on unload. Setup returns promptly even if the
+    # Bluetooth transaction stalls: per-operation timeouts do not
+    # bound the whole auth/read chain, so awaiting it here delayed
+    # HA startup and machine-confirm Submit. A later success
+    # updates entities and adds capability-dependent ones via
+    # their coordinator listeners; failure leaves them unavailable
+    # and the normal poll interval retries.
+    task = _create_background_task(
+        hass, entry, _initial_refresh(entry.entry_id, coordinator),
+        f"{DOMAIN} initial refresh {entry.entry_id}")
+    _INITIAL_REFRESH_TASKS[entry.entry_id] = task
+    if task.done():  # eager start finished before registration
+        _INITIAL_REFRESH_TASKS.pop(entry.entry_id, None)
+    entry.async_on_unload(task.cancel)
     return True
+
+
+async def _initial_refresh(entry_id: str,
+                           coordinator: NespressoCoordinator) -> None:
+    try:
+        await coordinator.async_refresh()
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - refresh normally handles these
+        _LOGGER.debug("Initial refresh failed for %s", entry_id,
+                      exc_info=True)
+    finally:
+        if _INITIAL_REFRESH_TASKS.get(entry_id) is asyncio.current_task():
+            _INITIAL_REFRESH_TASKS.pop(entry_id, None)
+
+
+def _create_background_task(hass: HomeAssistant, entry: ConfigEntry,
+                            coro, name: str) -> asyncio.Task:
+    """Entry-owned background task, with fallbacks for older HA."""
+    create = getattr(entry, "async_create_background_task", None)
+    if create is not None:
+        return create(hass, coro, name)
+    create = getattr(hass, "async_create_task", None)
+    if create is not None:
+        try:
+            return create(coro, name)
+        except TypeError:
+            return create(coro)
+    return asyncio.create_task(coro, name=name)
 
 
 async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -181,6 +238,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(
         entry, PLATFORMS)
     if unloaded:
+        # Cancel and await the initial-refresh task so no Bluetooth
+        # work outlives the entry; coordinator close also cancels
+        # any other in-flight poll/action and disconnects.
+        task = _INITIAL_REFRESH_TASKS.pop(entry.entry_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         if coordinator is not None:
             await coordinator.async_close()
