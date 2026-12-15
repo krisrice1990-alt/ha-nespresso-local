@@ -7,8 +7,7 @@
     },
     "error": {
       "host_required": "Host is required",
-      "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture.",
-      "pairing_ack_required": "Tick the acknowledgement to continue with a blank token, or paste the pairing key from your Nespresso account instead."
+      "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture."
     },
     "step": {
       "pick": {
@@ -27,14 +26,12 @@
       },
       "bluetooth_confirm": {
         "title": "Confirm Nespresso Machine",
-        "description": "Found {name}. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account so both keep working, or the 16 character auth token from a Bluetooth capture. WARNING — leaving this empty on a machine that has never been paired makes the integration generate its own token and write that new pairing to the machine. The machine may then reject other tokens and the Nespresso app until it is factory reset. Only leave it empty, and tick the acknowledgement below, if you understand and accept that.",
+        "description": "Found {name}. If this machine has never been paired, leave the field below empty and submit: the integration will generate its own token and pair with the machine. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account instead, so both keep working (or the 16 character auth token from a Bluetooth capture). Note: a machine paired with a generated token may reject other tokens and the Nespresso app until it is factory reset, so only leave the field empty for a machine that has never been paired.",
         "data": {
-          "auth_token": "Auth token or pairing key (optional)",
-          "pairing_acknowledged": "I understand: a blank token creates a new pairing that may lock out other tokens/the app until a factory reset"
+          "auth_token": "Auth token or pairing key (optional)"
         },
         "data_description": {
-          "auth_token": "Leave empty only for a never-paired machine (see warning above).",
-          "pairing_acknowledged": "Required only when the token above is left empty."
+          "auth_token": "Leave empty only if the machine has never been paired. If the Nespresso app paired it, paste the pairing key from your Nespresso account."
         }
       },
       "reconfigure": {

@@ -1,7 +1,8 @@
-"""Regression tests (.19): narrow LAN discovery + pairing consent.
+"""Regression tests (.19/.21): narrow LAN discovery + setup screen.
 
-No active subnet scan; blank-token pairing requires explicit
-acknowledgement. Simulated HA objects only; not live verification.
+No active subnet scan; no pairing acknowledgement checkbox; runtime
+English translations ship so setup labels/instructions render.
+Simulated HA objects only; not live verification.
 """
 import asyncio
 import importlib.util
@@ -157,7 +158,7 @@ def test_async_discover_only_mdns_ssdp_candidates():
     assert all(d.likely for d in found)
 
 
-# -- 2. pairing consent -------------------------------------------------
+# -- 2. setup screen: no checkbox, translations ship ------------------
 def _flow():
     flow = config_flow.NespressoLocalConfigFlow()
     flow._ble_address = "AA:BB:CC:DD:EE:FF"
@@ -170,41 +171,48 @@ def _confirm(user_input):
     return asyncio.run(_flow().async_step_bluetooth_confirm(user_input))
 
 
-def test_blank_token_without_acknowledgement_is_refused():
+def test_blank_token_creates_entry_without_checkbox():
     result = _confirm({"auth_token": ""})
-    assert result["type"] == "form"
-    assert result["errors"][const.CONF_PAIRING_ACK] == \
-        "pairing_ack_required"
-    result = _confirm({"auth_token": "  ",
-                       const.CONF_PAIRING_ACK: False})
-    assert result["type"] == "form"
-    assert const.CONF_PAIRING_ACK in result["errors"]
-
-
-def test_blank_token_with_acknowledgement_creates_entry():
-    result = _confirm({"auth_token": "",
-                       const.CONF_PAIRING_ACK: True})
     assert result["type"] == "create_entry"
     assert len(result["data"]["auth_token"]) == 16
+    result = _confirm({"auth_token": "  "})
+    assert result["type"] == "create_entry"
 
 
-def test_supplied_token_needs_no_acknowledgement():
+def test_supplied_token_creates_entry():
     result = _confirm({"auth_token": "8a1b2c3d4e5f6071"})
     assert result["type"] == "create_entry"
     assert result["data"]["auth_token"] == "8a1b2c3d4e5f6071"
 
 
-def test_invalid_token_still_rejected_with_acknowledgement():
-    result = _confirm({"auth_token": "not-a-token",
-                       const.CONF_PAIRING_ACK: True})
+def test_invalid_token_still_rejected():
+    result = _confirm({"auth_token": "not-a-token"})
     assert result["type"] == "form"
     assert result["errors"]["auth_token"] == "invalid_auth_token"
 
 
-def test_pairing_warning_and_rename_in_strings():
+def _keys(obj, prefix=""):
+    out = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.add(prefix + k)
+            out |= _keys(v, prefix + k + ".")
+    return out
+
+
+def test_translations_en_mirrors_strings_and_no_checkbox():
     strings = json.loads((PKG / "strings.json").read_text())
-    bc = strings["config"]["step"]["bluetooth_confirm"]
+    en_path = PKG / "translations" / "en.json"
+    assert en_path.is_file(), "translations/en.json must ship"
+    en = json.loads(en_path.read_text())
+    assert _keys(strings) <= _keys(en)
+    assert en == strings
+    bc = en["config"]["step"]["bluetooth_confirm"]
+    assert "never been paired" in bc["description"]
+    assert "pairing key" in bc["description"]
     assert "factory reset" in bc["description"]
-    assert "pairing_acknowledged" in bc["data"]
-    assert "pairing_ack_required" in strings["config"]["error"]
-    assert "Nespresso Smart Local" not in json.dumps(strings)
+    assert bc["data"]["auth_token"]
+    for text in (json.dumps(strings), json.dumps(en)):
+        assert "pairing_ack" not in text
+        assert "Nespresso Smart Local" not in text
+    assert not hasattr(const, "CONF_PAIRING_ACK")

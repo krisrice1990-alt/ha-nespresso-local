@@ -50,7 +50,7 @@ pending live verification — none are shown rather than faking them.*
   cup-volume setting, so none is offered.
 
 ## Auth token
-Setup follows Nespresso Smart, with one added consent step. The
+Setup follows Nespresso Smart. The
 confirm step ("Confirm Nespresso Machine") says: if the Nespresso
 app already paired this machine, paste the 32 character pairing key
 from your Nespresso account so both keep working, or the 16
@@ -58,9 +58,8 @@ character auth token from a Bluetooth capture. **Warning:** leaving
 the token empty on a machine that has never been paired makes the
 integration generate its own token and write that new pairing to the
 machine, which may then reject other tokens and the Nespresso app
-until it is factory reset — so a blank token requires ticking an
-explicit acknowledgement checkbox on that screen before Submit is
-accepted. With that ticked on a never-paired machine, the generated
+until it is factory reset — so only leave it empty for a machine
+that has never been paired. On a never-paired machine, the generated
 token is stored in
 the config entry and written to the machine on first connect
 (TX-level request, CMID, poll onboard state, the app's sequence).
@@ -105,7 +104,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.20)
+## Entities, events, options, services (v2026.12.2-local.21)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -160,7 +159,7 @@ understand.
    "Nespresso Local" (or accept it under Discovered).
 4. "Confirm Nespresso Machine": paste the 32 character pairing key
    if the app already paired it. Only if the machine was never
-   paired, leave the token empty **and tick the acknowledgement**
+   paired, leave the token empty
    (a new pairing is generated/written and may lock out other
    tokens/the app until a factory reset), then Submit.
 5. Check the entities: machine state, water, firmware, Wi-Fi status.
@@ -194,4 +193,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Local", version
-`2026.12.2-local.20`.
+`2026.12.2-local.21`.
