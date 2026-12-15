@@ -10,21 +10,28 @@ pending live verification — none are shown rather than faking them.*
 
 ## Setup
 Settings -> Devices & services -> Add integration -> Nespresso
-Local. The integration actively searches Bluetooth for your machine
-(only Nespresso machines are shown, never other devices;
-already-configured machines are not offered again), then shows the
-Nespresso Smart login screen, "Confirm Nespresso Machine": leave
-the token field empty on a machine that has never been paired and
-the integration generates its own token, or paste the 32 character
-pairing key from your Nespresso account if the Nespresso app
-already paired it. Submit adds the machine; setup does not wait
-for the first Bluetooth read. A machine can also appear as a
-**Discovered** card at the top of Devices & services and lands on
-the same login screen. If no machine is found, wake it, keep it
-near Home Assistant or a Bluetooth proxy, and search again from
-the not-found screen. No instance, no checkbox, no IP/MAC entry.
-If you created a Nespresso Local instance entry with .23/.24,
-delete that instance entry; it does nothing.
+Local -> **Submit**. Submit finishes instantly -- it does not
+search or wait for the machine. Supported Nespresso machines
+nearby then appear automatically under **Discovered** at the top
+of Devices & services (only Nespresso machines, never other
+devices; already-configured machines are not offered again).
+Tap the machine's Discovered card to get the Nespresso Smart
+login screen, "Confirm Nespresso Machine": leave the token field
+empty on a machine that has never been paired and the integration
+generates its own token, or paste the 32 character pairing key
+from your Nespresso account if the Nespresso app already paired
+it. Submit adds the machine; setup does not wait for the first
+Bluetooth read. No checkbox, no IP/MAC entry.
+
+The initial Submit creates one small Nespresso Local instance
+entry. It has no entities; its job is background discovery --
+registering Bluetooth advertisement callbacks and checking
+machines Home Assistant has already heard -- so the Discovered
+card appears even if the machine was heard before setup. Keep
+that entry; deleting it stops new-machine discovery (machines
+already added keep working). If no card appears, wake the
+machine and make sure it is near Home Assistant or a Bluetooth
+proxy; the card appears when its advertisement is heard.
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
@@ -36,13 +43,11 @@ delete that instance entry; it does nothing.
   container, brewing unit, error present/code, firmware, hardware and
   connectivity firmware, serial, Wi-Fi status/SSID/IP and IoT market
   (Venus/Vertuo Next family; Barista and VMini/Vertuo Up basics included).
-- LAN fallback is narrow and explicit: Home Assistant DHCP/zeroconf
-  discovery or a host/IP from a DHCP/zeroconf candidate
-  (reachability and open ports only — no verified LAN
-  protocol exists). There is **no active subnet scan**: setup never
-  sweeps your /24 or probes other LAN devices; the only host ever
-  port-probed is the one you entered/confirmed, a DHCP/zeroconf
-  candidate, or the Wi-Fi address the machine itself reports.
+- LAN fallback is narrow: reachability/open-port probing only
+  (no verified LAN protocol exists), and only of the Wi-Fi address
+  the machine itself reports or a host from an older entry. There
+  is **no active subnet scan** and no DHCP/zeroconf discovery:
+  setup never sweeps your /24 or probes other LAN devices.
 - Handles unavailable-at-startup, sleep/reconnect, reload/unload.
   Unknown stays unknown, never fake-healthy. Machine setup does
   **not** wait for the first Bluetooth read: platforms/entities set

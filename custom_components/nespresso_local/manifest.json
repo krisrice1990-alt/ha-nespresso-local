@@ -12,26 +12,8 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "requirements": [],
-  "version": "2026.12.2-local.26",
+  "version": "2026.12.2-local.27",
   "issue_tracker": "https://github.com/krisrice1990-alt/ha-nespresso-local/issues",
-  "dhcp": [
-    {
-      "hostname": "*nespresso*"
-    },
-    {
-      "hostname": "*vertuo*"
-    }
-  ],
-  "zeroconf": [
-    {
-      "type": "_http._tcp.local.",
-      "name": "nespresso*"
-    },
-    {
-      "type": "_http._tcp.local.",
-      "name": "vertuo*"
-    }
-  ],
   "bluetooth": [
     {
       "service_uuid": "65241910-0253-11e7-93ae-92361f002671"
