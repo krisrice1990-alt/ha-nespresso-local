@@ -80,7 +80,8 @@ class _ConfigFlow:
     def async_show_form(self, step_id=None, data_schema=None,
                         description_placeholders=None, errors=None):
         return {"type": "form", "step_id": step_id,
-                "data_schema": data_schema, "errors": errors or {}}
+                "data_schema": data_schema, "errors": errors or {},
+                "description_placeholders": description_placeholders}
 
     def add_suggested_values_to_schema(self, schema, values):
         return schema
@@ -220,6 +221,9 @@ def test_translations_en_mirrors_strings_and_no_checkbox():
     en = json.loads(en_path.read_text())
     assert _keys(strings) <= _keys(en)
     assert en == strings
+    en_ca = json.loads(
+        (PKG / "translations" / "en-CA.json").read_text())
+    assert en_ca == en == strings
     bc = en["config"]["step"]["bluetooth_confirm"]
     assert bc == {
         "title": "Confirm Nespresso Machine",
@@ -269,6 +273,8 @@ def test_user_form_then_submit_instant_creates_instance_no_search():
     flow = _workflow_flow()
     form = asyncio.run(flow.async_step_user())
     assert form["type"] == "form" and form["step_id"] == "user"
+    assert form["description_placeholders"] == {}
+    assert form["errors"] == {}
     start = _time.monotonic()
     result = asyncio.run(flow.async_step_user({}))
     elapsed = _time.monotonic() - start
@@ -284,7 +290,7 @@ def test_user_form_then_submit_instant_creates_instance_no_search():
                    "async_step_zeroconf"):
         assert banned not in source, banned
     manifest = json.loads((PKG / "manifest.json").read_text())
-    assert manifest["version"] == "2026.12.2-local.27"
+    assert manifest["version"] == "2026.12.2-local.28"
     assert manifest["dependencies"] == ["bluetooth"]
     assert [m["service_uuid"] for m in manifest["bluetooth"]] == [
         "65241910-0253-11e7-93ae-92361f002671",

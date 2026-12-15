@@ -1,0 +1,302 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Machine is already configured.",
+      "reconfigure_successful": "Reconfiguration was successful",
+      "not_supported": "That device is not a supported Nespresso machine.",
+      "instance_no_token": "The Nespresso Local instance has no auth token to change. Add the machine from its Discovered card, then reconfigure that machine entry."
+    },
+    "error": {
+      "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture."
+    },
+    "step": {
+      "user": {
+        "title": "Set up Nespresso Local",
+        "description": "Press Submit to finish. Supported Nespresso machines nearby will then appear under Discovered at the top of Devices & services. Add your machine from its Discovered card and enter its auth token or pairing key there."
+      },
+      "bluetooth_confirm": {
+        "title": "Confirm Nespresso Machine",
+        "description": "Found {name}. Leave this empty on a machine that has never been paired and the integration generates its own token. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account so both keep working, or the 16 character auth token from a Bluetooth capture.",
+        "data": {
+          "auth_token": "Auth token or pairing key (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the auth token",
+        "description": "Paste the 32 character pairing key from your Nespresso account, or the 16 character auth token from a Bluetooth capture. It replaces the token stored for {name}. A machine the integration paired with a token of its own accepts no other until it is factory reset, so keep that one.",
+        "data": {
+          "auth_token": "Auth token or pairing key"
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "brew": {
+        "name": "Brew"
+      },
+      "fota_check": {
+        "name": "Check for firmware update"
+      }
+    },
+    "select": {
+      "brew_type": {
+        "name": "Brew type",
+        "state": {
+          "ristretto": "Ristretto",
+          "espresso": "Espresso",
+          "lungo": "Lungo",
+          "hot_water": "Hot water",
+          "americano": "Americano"
+        }
+      },
+      "brew_temperature": {
+        "name": "Brew temperature",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "recipe": {
+        "name": "Recipe"
+      },
+      "language": {
+        "name": "Language"
+      }
+    },
+    "number": {
+      "water_hardness": {
+        "name": "Water hardness"
+      },
+      "caps_counter_setting": {
+        "name": "Capsule counter"
+      }
+    },
+    "sensor": {
+      "machine_state": {
+        "name": "Machine state"
+      },
+      "firmware_version": {
+        "name": "Firmware version"
+      },
+      "hardware_version": {
+        "name": "Hardware version"
+      },
+      "recipe_count": {
+        "name": "Recipe count"
+      },
+      "profile_version": {
+        "name": "Profile version"
+      },
+      "bootloader_version": {
+        "name": "Bootloader version"
+      },
+      "bluetooth_version": {
+        "name": "Bluetooth version"
+      },
+      "recipe_db_version": {
+        "name": "Recipe database version"
+      },
+      "connectivity_fw_version": {
+        "name": "Connectivity firmware"
+      },
+      "error_code": {
+        "name": "Error code"
+      },
+      "error_list_code": {
+        "name": "Error list code"
+      },
+      "wifi_status": {
+        "name": "Wi-Fi status"
+      },
+      "wifi_ssid": {
+        "name": "Wi-Fi SSID"
+      },
+      "iot_market_name": {
+        "name": "IoT market"
+      },
+      "milk_unit_state": {
+        "name": "Milk unit state"
+      },
+      "shadow_data": {
+        "name": "Shadow data"
+      },
+      "fota_status": {
+        "name": "Firmware update status"
+      },
+      "fota_progress": {
+        "name": "Firmware update progress"
+      },
+      "water_hardness": {
+        "name": "Water hardness"
+      },
+      "open_ports": {
+        "name": "Open LAN ports"
+      },
+      "brew_total": {
+        "name": "Brew total"
+      },
+      "brews_since_descaling": {
+        "name": "Brews since descaling"
+      },
+      "brews_until_descaling": {
+        "name": "Brews until descaling"
+      },
+      "days_until_descaling": {
+        "name": "Days until descaling"
+      },
+      "brewing_duration": {
+        "name": "Brewing duration"
+      }
+    },
+    "binary_sensor": {
+      "reachable": {
+        "name": "Reachable"
+      },
+      "status_readable": {
+        "name": "Status readable"
+      },
+      "auth_required": {
+        "name": "Auth required"
+      },
+      "encryption_required": {
+        "name": "Encryption required"
+      },
+      "error_present": {
+        "name": "Error"
+      },
+      "water_tank_empty": {
+        "name": "Water tank empty"
+      },
+      "descaling_needed": {
+        "name": "Descaling needed"
+      },
+      "cleaning_needed": {
+        "name": "Cleaning needed"
+      },
+      "capsule_container_full": {
+        "name": "Capsule container full"
+      },
+      "brewing_unit_open": {
+        "name": "Brewing unit open"
+      },
+      "induction_heating": {
+        "name": "Induction heating"
+      },
+      "milk_frother_running": {
+        "name": "Milk frother running"
+      },
+      "led_signaling": {
+        "name": "LED signaling"
+      }
+    },
+    "event": {
+      "state_change": {
+        "name": "State change"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nespresso Local options",
+        "data": {
+          "scan_interval": "Scan interval (seconds)",
+          "persistent_connection": "Persistent Bluetooth connection",
+          "send_tx_level": "Send TX level request during onboarding",
+          "descaling_capsules": "Capsules between descaling reminders",
+          "descaling_days": "Days between descaling reminders"
+        }
+      }
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "brewing_started": "Brewing started",
+      "brewing_finished": "Brewing finished",
+      "error_occurred": "Error occurred",
+      "ready": "Machine ready",
+      "standby": "Machine standby",
+      "descaling_needed": "Descaling needed",
+      "water_tank_empty": "Water tank empty"
+    }
+  },
+  "services": {
+    "watch": {
+      "name": "Watch machine",
+      "description": "Poll the machine for a while and return the states seen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry"
+        },
+        "seconds": {
+          "name": "Seconds"
+        }
+      }
+    },
+    "reset_descaling": {
+      "name": "Reset descaling counter",
+      "description": "Clear the brews-since-descaling counter and restart its clock.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry"
+        }
+      }
+    },
+    "scan_wifi": {
+      "name": "Scan for WiFi networks",
+      "description": "Ask the machine which WiFi networks it can see. The machine does the scanning, not Home Assistant, so the list is what the machine can reach.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Machine",
+          "description": "The Nespresso machine to act on."
+        }
+      }
+    },
+    "configure_wifi": {
+      "name": "Configure WiFi",
+      "description": "Put the machine on a WiFi network. The passphrase is sent to the machine in clear, exactly as the official Nespresso app sends it. Watch the WiFi status sensor for the result.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Machine",
+          "description": "The Nespresso machine to act on."
+        },
+        "market": {
+          "name": "Market",
+          "description": "Two-letter country code, for example GB. The machine will not reach Nespresso's servers without it."
+        },
+        "ssid": {
+          "name": "Network name",
+          "description": "The SSID to join, at most 32 bytes."
+        },
+        "password": {
+          "name": "Passphrase",
+          "description": "At most 64 bytes. Leave empty for an open network."
+        },
+        "security": {
+          "name": "Security",
+          "description": "The network's security type."
+        },
+        "connection_index": {
+          "name": "Connection index",
+          "description": "Echo the index from a scan result. Leave at 255 when typing the network in by hand."
+        }
+      }
+    },
+    "send_command": {
+      "name": "Send a raw command",
+      "description": "Write a raw frame to the machine's command characteristic and report what came back. A debugging tool: it says what both characteristics offer and whether the machine could answer at all, which is what tells a refused command apart from one the machine cannot acknowledge.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Machine",
+          "description": "The Nespresso machine to act on."
+        },
+        "payload": {
+          "name": "Payload",
+          "description": "The frame to write, as hex. Example 03050704000000000002000000000000000000, a Vertuo lungo at medium temperature."
+        }
+      }
+    }
+  }
+}

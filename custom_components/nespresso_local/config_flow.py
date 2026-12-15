@@ -114,7 +114,11 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """
         if user_input is None:
             return self.async_show_form(
-                step_id="user", data_schema=vol.Schema({}))
+                step_id="user",
+                data_schema=vol.Schema({}),
+                errors={},
+                description_placeholders={},
+            )
         await self.async_set_unique_id(INSTANCE_UNIQUE_ID)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
