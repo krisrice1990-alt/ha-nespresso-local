@@ -37,8 +37,23 @@ async def async_setup_entry(
     entities: list[NumberEntity] = []
     if coordinator.address and coordinator.family == FAMILY_VERTUO_NEXT:
         entities.append(NespressoWaterHardness(coordinator, entry))
-        if coordinator.data is not None and coordinator.data.caps_counter is not None:
-            entities.append(NespressoCapsuleCounter(coordinator, entry))
+        added: set[str] = set()
+
+        def _add_capsule_counter() -> None:
+            # Capability may only be learned after the machine
+            # recovers from a failed first refresh; add once then.
+            if "caps_counter" in added:
+                return
+            data = coordinator.data
+            if data is not None and data.caps_counter is not None:
+                added.add("caps_counter")
+                async_add_entities(
+                    [NespressoCapsuleCounter(coordinator, entry)])
+
+        _add_capsule_counter()
+        if "caps_counter" not in added:
+            entry.async_on_unload(
+                coordinator.async_add_listener(_add_capsule_counter))
     async_add_entities(entities)
 
 

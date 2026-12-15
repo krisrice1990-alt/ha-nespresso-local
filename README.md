@@ -105,7 +105,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.19)
+## Entities, events, options, services (v2026.12.2-local.20)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -130,7 +130,11 @@ TX level reaches onboarding. Brew gating is stricter than Nespresso
 Smart: only an identified Expert gets brew controls; known Vertuo
 Next/Pop/Creatista platform codes and unknown Venus platforms never
 do (the earlier experimental opt-in was removed in .18; a stale
-stored option is ignored).
+stored option is ignored). Capability-dependent entities (capsule
+counter, milk unit) are added when a later refresh first shows
+support, so a machine asleep at startup gains them on recovery
+without a reload; the device model/name come from the known
+family/platform and discovered machine name.
 Transport Reachable is diagnostic only: if authenticated machine status
 cannot be read (auth, encryption, unavailable, or the LAN port probe),
 the coordinator update fails and machine entities are unavailable rather
@@ -190,4 +194,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Local", version
-`2026.12.2-local.19`.
+`2026.12.2-local.20`.

@@ -95,7 +95,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     milk = _has_milk_unit(entry, coordinator)
     entities = [NespressoSensor(coordinator, entry, d)
                 for d in SENSOR_DESCRIPTIONS
-                if family in d.families and (milk or not d.milk_only)]
+                if family in d.families and (milk or not d.milk_only)
+                and not d.milk_only]
+    milk_descriptions = [d for d in SENSOR_DESCRIPTIONS
+                         if family in d.families and d.milk_only]
+    if milk_descriptions:
+        added: set[str] = set()
+
+        def _add_milk_sensors() -> None:
+            # Milk capability may only be learned after the machine
+            # recovers from a failed first refresh; add once then.
+            if added or not _has_milk_unit(entry, coordinator):
+                return
+            new = [NespressoSensor(coordinator, entry, d)
+                   for d in milk_descriptions if d.key not in added]
+            added.update(d.key for d in milk_descriptions)
+            if new:
+                async_add_entities(new)
+
+        _add_milk_sensors()
+        if not added:
+            entry.async_on_unload(
+                coordinator.async_add_listener(_add_milk_sensors))
     if family in BV:
         entities.append(NespressoBrewingDuration(coordinator, entry))
     entities.extend(NespressoCounterSensor(coordinator, entry, d)

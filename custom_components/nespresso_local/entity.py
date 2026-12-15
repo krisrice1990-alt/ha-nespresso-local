@@ -7,7 +7,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
+    FAMILY_BARISTA,
     FAMILY_VERTUO_NEXT,
+    FAMILY_VMINI,
     VERTUO_PLATFORM_NAMES,
 )
 from .coordinator import NespressoCoordinator
@@ -57,6 +59,38 @@ def supports_brewing(entry: ConfigEntry,
     return is_expert(entry, coordinator)
 
 
+def device_model(entry: ConfigEntry,
+                 coordinator: NespressoCoordinator) -> str:
+    """Model label from known family/platform only.
+
+    A platform code or Expert name identifies the model; otherwise
+    only the protocol family is known, so say that and no more.
+    """
+    if coordinator.family == FAMILY_BARISTA:
+        return "Barista"
+    if coordinator.family == FAMILY_VMINI:
+        return "VMini"
+    if coordinator.family == FAMILY_VERTUO_NEXT:
+        if is_expert(entry, coordinator):
+            return "Vertuo Expert"
+        code = platform_code(entry, coordinator)
+        if code:
+            return VERTUO_PLATFORM_NAMES[code]
+        return "Vertuo"
+    return "Coffee maker"
+
+
+def device_name(entry: ConfigEntry,
+                coordinator: NespressoCoordinator) -> str:
+    """Default device label: discovered machine name if we have one."""
+    for name in (getattr(coordinator, "machine_name", "") or "",
+                 entry.data.get("name") or "",
+                 entry.title or ""):
+        if name.strip():
+            return name.strip()
+    return "Nespresso Local"
+
+
 class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):
     _attr_has_entity_name = True
 
@@ -65,7 +99,7 @@ class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):
         self._entry = entry
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.host)},
-            name="Nespresso Local",
+            name=device_name(entry, coordinator),
             manufacturer="Nespresso",
-            model="Vertuo",
+            model=device_model(entry, coordinator),
         )
