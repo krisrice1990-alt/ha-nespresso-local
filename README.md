@@ -1,6 +1,4 @@
-# Nespresso Smart Local — Home Assistant prototype
-
-**Prototype, live verification pending.**
+# Nespresso Smart Local — Home Assistant integration
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by

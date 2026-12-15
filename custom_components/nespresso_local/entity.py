@@ -69,5 +69,5 @@ class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):
             identifiers={(DOMAIN, coordinator.host)},
             name="Nespresso Smart Local",
             manufacturer="Nespresso",
-            model="Vertuo (local prototype)",
+            model="Vertuo",
         )
