@@ -10,8 +10,6 @@ settings.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
-import socket
 from dataclasses import dataclass, field
 
 COMMON_TCP_PORTS = (
@@ -98,7 +96,6 @@ class NespressoLocalClient:
         )
 
 
-DISCOVERY_PORTS = (80, 443, 8080, 8443, 1883, 8883, 5683, 49152)
 NAME_HINTS = ("nespresso", "vertuo", "nestle", "venus")
 
 
@@ -120,80 +117,24 @@ class DiscoveredMachine:
         return f"{name} ({self.host}) — open ports: {ports}"
 
 
-def local_subnets() -> list[ipaddress.IPv4Network]:
-    """Private /24 subnets this host sits on (Home Assistant's LANs)."""
-    nets: list[ipaddress.IPv4Network] = []
-    try:
-        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-    except OSError:
-        infos = []
-    for info in infos:
-        ip = info[4][0]
-        try:
-            addr = ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        if addr.is_private and not addr.is_loopback:
-            net = ipaddress.ip_network(f"{ip}/24", strict=False)
-            if net not in nets:
-                nets.append(net)
-    return nets
+async def async_discover(wait: float = 2.0) -> list[DiscoveredMachine]:
+    """Ask mDNS/SSDP who is out there; keep only Nespresso-like names.
 
-
-async def _probe_host(host: str, timeout: float) -> DiscoveredMachine | None:
-    async def check(port: int) -> bool:
-        try:
-            _, writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port), timeout
-            )
-        except (OSError, asyncio.TimeoutError):
-            return False
-        writer.close()
-        try:
-            await writer.wait_closed()
-        except OSError:
-            pass
-        return True
-
-    results = await asyncio.gather(*(check(p) for p in DISCOVERY_PORTS))
-    open_ports = [p for p, ok in zip(DISCOVERY_PORTS, results) if ok]
-    hostname = None
-    try:
-        hostname = (await asyncio.wait_for(
-            asyncio.get_running_loop().getnameinfo((host, 0), 0), timeout
-        ))[0]
-        if hostname == host:
-            hostname = None
-    except (OSError, asyncio.TimeoutError):
-        pass
-    # Only the coffee maker: never surface other LAN devices.
-    if not (hostname and any(h in hostname.lower() for h in NAME_HINTS)):
-        return None
-    return DiscoveredMachine(host=host, hostname=hostname, open_ports=open_ports)
-
-
-async def async_discover(timeout: float = 0.6) -> list[DiscoveredMachine]:
-    """Scan Home Assistant's LAN(s) for the machine. No IP entry needed.
-
-    Only devices that identify as Nespresso/Vertuo/Nestle (hostname,
-    mDNS, or SSDP) are returned. Other LAN devices are never shown.
+    Deliberately no active subnet scan: no TCP connections are made to
+    LAN hosts here. Automatic discovery is Home Assistant's Bluetooth,
+    DHCP and zeroconf matchers (manifest) plus these two multicast
+    queries, run only when the user starts the setup flow. The only
+    host ever port-probed is one the user entered/confirmed, a
+    DHCP/zeroconf candidate, or the Wi-Fi address the machine itself
+    reports over Bluetooth.
     """
-    hosts: list[str] = []
-    for net in local_subnets():
-        hosts.extend(str(h) for h in net.hosts())
-    sem = asyncio.Semaphore(64)
-
-    async def bounded(host: str):
-        async with sem:
-            return await _probe_host(host, timeout)
-
-    found = [r for r in await asyncio.gather(*(bounded(h) for h in hosts)) if r]
-    for extra in await asyncio.gather(_mdns_discover(), _ssdp_discover()):
+    found: dict[str, DiscoveredMachine] = {}
+    for extra in await asyncio.gather(
+        _mdns_discover(wait), _ssdp_discover(wait)
+    ):
         for d in extra:
-            if d.host not in {f.host for f in found}:
-                found.append(d)
-    found.sort(key=lambda d: d.host)
-    return found
+            found.setdefault(d.host, d)
+    return [found[h] for h in sorted(found)]
 
 
 async def _mdns_discover(wait: float = 2.0) -> list[DiscoveredMachine]:

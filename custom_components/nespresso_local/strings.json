@@ -7,7 +7,8 @@
     },
     "error": {
       "host_required": "Host is required",
-      "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture."
+      "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture.",
+      "pairing_ack_required": "Tick the acknowledgement to continue with a blank token, or paste the pairing key from your Nespresso account instead."
     },
     "step": {
       "pick": {
@@ -18,17 +19,22 @@
         }
       },
       "manual": {
-        "title": "Nespresso Smart Local",
-        "description": "Could not find the coffee maker over Bluetooth or on your network. Wake it up, keep it near Home Assistant or a Bluetooth proxy, and try again. Only the coffee maker is searched for \u2014 other devices are ignored.",
+        "title": "Nespresso Local",
+        "description": "Could not find the coffee maker over Bluetooth, DHCP, zeroconf, mDNS or SSDP. Wake it up, keep it near Home Assistant or a Bluetooth proxy, and try again, or enter its host/IP below. No subnet scan is performed; only a host you enter or confirm is ever probed. Only the coffee maker is searched for — other devices are ignored.",
         "data": {
           "host": "Host / IP address"
         }
       },
       "bluetooth_confirm": {
         "title": "Confirm Nespresso Machine",
-        "description": "Found {name}. Leave this empty on a machine that has never been paired and the integration generates its own token. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account so both keep working, or the 16 character auth token from a Bluetooth capture.",
+        "description": "Found {name}. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account so both keep working, or the 16 character auth token from a Bluetooth capture. WARNING — leaving this empty on a machine that has never been paired makes the integration generate its own token and write that new pairing to the machine. The machine may then reject other tokens and the Nespresso app until it is factory reset. Only leave it empty, and tick the acknowledgement below, if you understand and accept that.",
         "data": {
-          "auth_token": "Auth token or pairing key (optional)"
+          "auth_token": "Auth token or pairing key (optional)",
+          "pairing_acknowledged": "I understand: a blank token creates a new pairing that may lock out other tokens/the app until a factory reset"
+        },
+        "data_description": {
+          "auth_token": "Leave empty only for a never-paired machine (see warning above).",
+          "pairing_acknowledged": "Required only when the token above is left empty."
         }
       },
       "reconfigure": {
@@ -210,7 +216,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Nespresso Smart Local options",
+        "title": "Nespresso Local options",
         "data": {
           "scan_interval": "Scan interval (seconds)",
           "persistent_connection": "Persistent Bluetooth connection",

@@ -65,7 +65,7 @@ class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):
         self._entry = entry
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.host)},
-            name="Nespresso Smart Local",
+            name="Nespresso Local",
             manufacturer="Nespresso",
             model="Vertuo",
         )

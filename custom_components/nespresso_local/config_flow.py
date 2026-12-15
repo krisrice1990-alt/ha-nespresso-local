@@ -5,7 +5,10 @@ Nespresso service UUID (or Nespresso/Vertuo name). Confirm step takes an
 optional auth token, with the same wording and behaviour as Nespresso
 Smart: empty on a never-paired machine generates our own token and
 onboarding writes it; a machine the app paired needs its 32-char
-pairing key (or 16-char CMID) pasted so both keep working.
+pairing key (or 16-char CMID) pasted so both keep working. Because
+that first write can lock out other tokens/the app until a factory
+reset, a blank token also requires an explicit acknowledgement
+checkbox before anything is generated or written.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from .ble_client import (
 from .client import DiscoveredMachine, async_discover
 from .const import (
     CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_DESCALING_CAPSULES,
-    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_NAME,
+    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_NAME, CONF_PAIRING_ACK,
     CONF_PERSISTENT_CONNECTION, CONF_SCAN_INTERVAL, CONF_SEND_TX_LEVEL,
     DEFAULT_DESCALING_CAPSULES, DEFAULT_DESCALING_DAYS,
     DEFAULT_SCAN_INTERVAL, DOMAIN,
@@ -104,10 +107,18 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_bluetooth_confirm(self, user_input=None):
         errors = {}
         if user_input is not None:
+            token = (user_input.get(CONF_AUTH_TOKEN) or "").strip()
+            if not token and not user_input.get(CONF_PAIRING_ACK):
+                # Blank token = we generate and write a new pairing.
+                # That can lock out other tokens/the app until a
+                # factory reset, so require explicit consent first.
+                errors[CONF_PAIRING_ACK] = "pairing_ack_required"
             # Empty = never paired: generate our own token (stored in
             # the entry, onboarded on first poll), like Nespresso Smart.
             auth = resolve_auth_token(user_input.get(CONF_AUTH_TOKEN))
-            if auth is None:
+            if errors:
+                pass
+            elif auth is None:
                 errors[CONF_AUTH_TOKEN] = "invalid_auth_token"
             else:
                 data = {
@@ -124,7 +135,10 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="bluetooth_confirm",
             description_placeholders={"name": self._ble_name},
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema({vol.Optional(CONF_AUTH_TOKEN, default=""): str}),
+                vol.Schema({
+                    vol.Optional(CONF_AUTH_TOKEN, default=""): str,
+                    vol.Optional(CONF_PAIRING_ACK, default=False): bool,
+                }),
                 user_input,
             ),
             errors=errors,
@@ -179,7 +193,12 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     # -- User / LAN fallback -------------------------------------------
     async def async_step_user(self, user_input=None):
-        """Bluetooth first (only the coffee maker), then LAN, then manual."""
+        """Bluetooth first, then mDNS/SSDP candidates, then manual.
+
+        No active subnet scan: LAN candidates come only from
+        HA DHCP/zeroconf discovery or the mDNS/SSDP queries in
+        async_discover; otherwise the user enters/confirms a host.
+        """
         info = await self._wait_for_bluetooth()
         if info is not None:
             return await self.async_step_bluetooth(info)

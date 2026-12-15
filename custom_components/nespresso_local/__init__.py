@@ -1,4 +1,4 @@
-"""Nespresso Smart Local, modelled on Nespresso Smart v2026.12.2.
+"""Nespresso Local, modelled on Nespresso Smart v2026.12.2.
 
 Connects over Bluetooth the way Nespresso Smart does (discovery by
 service UUID, status/info/Wi-Fi reads, brew button + settings on

@@ -1,12 +1,12 @@
-# Nespresso Smart Local — Home Assistant integration
+# Nespresso Local — Home Assistant integration
 
-![Nespresso Smart Local logo](custom_components/nespresso_local/brand/logo.png)
+![Nespresso Local logo](custom_components/nespresso_local/brand/logo.png)
 
 *Brand artwork: the horizontal logo above and the square
 [integration icon](custom_components/nespresso_local/brand/icon.png)
-ship in the integration's `brand/` folder for Home Assistant and the
-Marketplace. Setup/device screenshots are pending live verification —
-none are shown rather than faking them.*
+(smart-home cup mark) ship in the integration's `brand/` folder for
+Home Assistant and the Marketplace. Setup/device screenshots are
+pending live verification — none are shown rather than faking them.*
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
@@ -18,8 +18,13 @@ none are shown rather than faking them.*
   container, brewing unit, error present/code, firmware, hardware and
   connectivity firmware, serial, Wi-Fi status/SSID/IP and IoT market
   (Venus/Vertuo Next family; Barista and VMini/Vertuo Up basics included).
-- LAN discovery/manual IP remain as a secondary fallback (reachability
-  and open ports only — no verified LAN protocol exists).
+- LAN fallback is narrow and explicit: Home Assistant DHCP/zeroconf
+  discovery, mDNS/SSDP queries during setup, or a host/IP you enter
+  or confirm (reachability and open ports only — no verified LAN
+  protocol exists). There is **no active subnet scan**: setup never
+  sweeps your /24 or probes other LAN devices; the only host ever
+  port-probed is the one you entered/confirmed, a DHCP/zeroconf
+  candidate, or the Wi-Fi address the machine itself reports.
 - Handles unavailable-at-startup, sleep/reconnect, reload/unload.
   Unknown stays unknown, never fake-healthy.
 - **Brew + settings, the Nespresso Smart way**: Brew button with brew-type (ristretto/espresso/lungo/
@@ -45,13 +50,18 @@ none are shown rather than faking them.*
   cup-volume setting, so none is offered.
 
 ## Auth token
-Setup matches Nespresso Smart. The confirm step ("Confirm Nespresso
-Machine") says: leave the auth token empty on a machine that has never
-been paired and the integration generates its own token; if the
-Nespresso app already paired this machine, paste the 32 character
-pairing key from your Nespresso account so both keep working, or the
-16 character auth token from a Bluetooth capture. Just hit Submit with
-it empty on a never-paired machine — the generated token is stored in
+Setup follows Nespresso Smart, with one added consent step. The
+confirm step ("Confirm Nespresso Machine") says: if the Nespresso
+app already paired this machine, paste the 32 character pairing key
+from your Nespresso account so both keep working, or the 16
+character auth token from a Bluetooth capture. **Warning:** leaving
+the token empty on a machine that has never been paired makes the
+integration generate its own token and write that new pairing to the
+machine, which may then reject other tokens and the Nespresso app
+until it is factory reset — so a blank token requires ticking an
+explicit acknowledgement checkbox on that screen before Submit is
+accepted. With that ticked on a never-paired machine, the generated
+token is stored in
 the config entry and written to the machine on first connect
 (TX-level request, CMID, poll onboard state, the app's sequence).
 A machine paired to a different token keeps that token and refuses
@@ -95,7 +105,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.18)
+## Entities, events, options, services (v2026.12.2-local.19)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -143,10 +153,12 @@ understand.
 1. Update in the Marketplace, restart Home Assistant.
 2. Wake the coffee maker, keep it in Bluetooth range.
 3. Settings -> Devices & services -> Add integration ->
-   "Nespresso Smart Local" (or accept it under Discovered).
-4. "Confirm Nespresso Machine": leave the token empty and hit Submit
-   if the machine was never paired (a token is generated for you);
-   paste the 32 character pairing key if the app already paired it.
+   "Nespresso Local" (or accept it under Discovered).
+4. "Confirm Nespresso Machine": paste the 32 character pairing key
+   if the app already paired it. Only if the machine was never
+   paired, leave the token empty **and tick the acknowledgement**
+   (a new pairing is generated/written and may lock out other
+   tokens/the app until a factory reset), then Submit.
 5. Check the entities: machine state, water, firmware, Wi-Fi status.
    If auth is refused, check the log lines for the reason.
 6. Brew test (identified Expert only — other/unrecognised Vertuo
@@ -164,8 +176,10 @@ Home Assistant 2026.11+ renamed the community store to the **Marketplace**
 1. Settings -> Marketplace -> **Add from link**
 2. Paste `https://github.com/krisrice1990-alt/ha-nespresso-local`
    (connect GitHub in the Marketplace if it asks — needed for custom repos)
-3. Install **Nespresso Smart Local**, restart Home Assistant
-4. Add the integration as in Next test above. No IP entry needed.
+3. Install **Nespresso Local**, restart Home Assistant
+4. Add the integration as in Next test above. Bluetooth/DHCP/
+   zeroconf discovery finds the machine; no IP entry or subnet
+   scan is needed.
 
 ## Modelled on Nespresso Smart v2026.12.2
 This build follows
@@ -175,5 +189,5 @@ base, models, diagnostics, sensor/binary_sensor descriptions with the
 same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
-`nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.18`.
+`nespresso_local` (no clash), name "Nespresso Local", version
+`2026.12.2-local.19`.
