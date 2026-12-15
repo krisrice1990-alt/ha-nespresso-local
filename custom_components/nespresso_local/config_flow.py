@@ -1,14 +1,18 @@
-"""Config flow: Bluetooth discovery like Nespresso Smart.
+"""Config flow: find the machine, then Nespresso Smart login.
 
-No instance and no manual setup form: Home Assistant background
-discovery (manifest Bluetooth service-UUID matchers) presents
-supported machines as Discovered cards; async_step_bluetooth ->
-bluetooth_confirm is the login/token screen. Manual Add aborts
-bluetooth_only, exactly like Nespresso Smart.
+Add integration actively searches Bluetooth (connectable
+advertisements carrying a Nespresso service UUID only; unrelated
+devices and already-configured machines are ignored), then shows
+the bluetooth_confirm login/token screen with Nespresso Smart's
+exact wording. Manifest Bluetooth matchers also let Home Assistant
+present a Discovered card, which lands on the same login screen.
+No instance, no checkbox.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 import voluptuous as vol
 
@@ -70,10 +74,15 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry):
         return NespressoOptionsFlow()
 
+    # Active-search budget for Add integration (seconds).
+    _search_timeout = 30.0
+    _search_poll = 0.5
+
     def __init__(self) -> None:
         self._ble_address: str | None = None
         self._ble_family: str | None = None
         self._ble_name: str = "Nespresso"
+        self._found: dict[str, tuple[str, str]] = {}
 
     async def _create_host(self, host: str):
         await self.async_set_unique_id(f"{DOMAIN}_{host}")
@@ -83,6 +92,94 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     # -- Bluetooth, the Nespresso Smart way ----------------------------
+    def _adopt(self, address, family, name):
+        self._ble_address = address
+        self._ble_family = family
+        self._ble_name = name or (
+            f"Nespresso {FAMILY_NAMES.get(family, '')}".strip()
+        )
+        self.context["title_placeholders"] = {"name": self._ble_name}
+
+    def _scan_once(self):
+        """Nespresso machines HA Bluetooth currently hears (connectable)."""
+        try:
+            from homeassistant.components import bluetooth
+        except Exception:  # Bluetooth integration unavailable
+            return {}
+        found = {}
+        configured = {str(i).upper() for i in self._async_current_ids()}
+        try:
+            infos = bluetooth.async_discovered_service_info(
+                self.hass, connectable=True)
+        except Exception:
+            _LOGGER.debug("Bluetooth scan unavailable", exc_info=True)
+            return {}
+        for info in infos or []:
+            family = family_from_service_uuids(
+                getattr(info, "service_uuids", None) or [])
+            if family is None:
+                continue  # unrelated device: never shown
+            address = getattr(info, "address", None)
+            if not address or address.upper() in configured:
+                continue  # already configured: no duplicate
+            if getattr(info, "connectable", True) is False:
+                continue
+            found[address.upper()] = (
+                address, family, getattr(info, "name", None))
+        return found
+
+    async def _search_bluetooth_machines(self):
+        """Actively search up to the budget; return as soon as found."""
+        deadline = time.monotonic() + self._search_timeout
+        while True:
+            found = self._scan_once()
+            if found:
+                return found
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {}
+            await asyncio.sleep(min(self._search_poll, remaining))
+
+    async def _present_found(self, found):
+        self._found = found
+        if len(found) == 1:
+            address, family, name = next(iter(found.values()))
+            await self.async_set_unique_id(address.upper())
+            self._abort_if_unique_id_configured()
+            self._adopt(address, family, name)
+            return await self.async_step_bluetooth_confirm()
+        return await self.async_step_pick()
+
+    async def async_step_pick(self, user_input=None):
+        """Several machines found: pick one, then the login screen."""
+        if user_input is not None:
+            picked = self._found.get(
+                str(user_input.get(CONF_ADDRESS, "")).upper())
+            if picked is not None:
+                address, family, name = picked
+                await self.async_set_unique_id(address.upper())
+                self._abort_if_unique_id_configured()
+                self._adopt(address, family, name)
+                return await self.async_step_bluetooth_confirm()
+        return self.async_show_form(
+            step_id="pick",
+            data_schema=vol.Schema({
+                vol.Required(CONF_ADDRESS): vol.In({
+                    addr: (name or f"Nespresso {FAMILY_NAMES.get(fam, '')}".strip())
+                    for addr, fam, name in self._found.values()
+                }),
+            }),
+        )
+
+    async def async_step_not_found(self, user_input=None):
+        """Readable retry screen; Submit searches again."""
+        if user_input is not None:
+            found = await self._search_bluetooth_machines()
+            if found:
+                return await self._present_found(found)
+        return self.async_show_form(
+            step_id="not_found", data_schema=vol.Schema({}))
+
     async def async_step_bluetooth(self, discovery_info):
         """HA heard a Nespresso advertisement (manifest matchers)."""
         family = family_from_service_uuids(discovery_info.service_uuids)
@@ -95,12 +192,7 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         await self.async_set_unique_id(discovery_info.address.upper())
         self._abort_if_unique_id_configured()
-        self._ble_address = discovery_info.address
-        self._ble_family = family
-        self._ble_name = discovery_info.name or (
-            f"Nespresso {FAMILY_NAMES.get(family, '')}".strip()
-        )
-        self.context["title_placeholders"] = {"name": self._ble_name}
+        self._adopt(discovery_info.address, family, discovery_info.name)
         return await self.async_step_bluetooth_confirm()
 
     async def async_step_bluetooth_confirm(self, user_input=None):
@@ -158,8 +250,11 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_user(self, user_input=None):
-        """Handle manual setup: direct user to auto-discovery."""
-        return self.async_abort(reason="bluetooth_only")
+        """Add integration: actively search, then the login screen."""
+        found = await self._search_bluetooth_machines()
+        if not found:
+            return await self.async_step_not_found()
+        return await self._present_found(found)
 
     async def async_step_dhcp(self, discovery_info):
         return await self._create_host(discovery_info.ip)

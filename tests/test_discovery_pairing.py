@@ -48,6 +48,7 @@ _vol = _stub(
     All=lambda *a: a[-1] if a else None,
     Coerce=lambda t: t,
     Range=lambda **kw: None,
+    In=lambda options: options,
 )
 
 # -- Home Assistant stubs needed by config_flow ------------------------
@@ -231,11 +232,11 @@ def test_translations_en_mirrors_strings_and_no_checkbox():
             "token from a Bluetooth capture."),
         "data": {"auth_token": "Auth token or pairing key (optional)"},
     }
-    assert "user" not in en["config"]["step"]
-    assert en["config"]["abort"]["bluetooth_only"] == (
-        "This integration discovers machines via Bluetooth "
-        "automatically. Ensure Bluetooth is enabled and the machine "
-        "is powered on.")
+    assert "bluetooth_only" not in en["config"]["abort"]
+    nf = en["config"]["step"]["not_found"]
+    assert nf["title"] == "No Nespresso machine found"
+    assert "press Submit to search again" in nf["description"]
+    assert en["config"]["step"]["pick"]["data"] == {"address": "Machine"}
     for text in (json.dumps(strings), json.dumps(en)):
         assert "pairing_ack" not in text
         assert "Nespresso Smart Local" not in text
@@ -260,18 +261,69 @@ def _workflow_flow(configured=()):
     return flow
 
 
-def test_user_step_aborts_bluetooth_only_no_instance():
-    for user_input in (None, {}):
-        assert asyncio.run(
-            _workflow_flow().async_step_user(user_input)) == {
-                "type": "abort", "reason": "bluetooth_only"}
+def _bt_stub(infos):
+    comp = _stub("homeassistant.components")
+    bt = types.ModuleType("homeassistant.components.bluetooth")
+    bt.async_discovered_service_info = (
+        lambda hass, connectable=True: list(infos))
+    sys.modules["homeassistant.components.bluetooth"] = bt
+    comp.bluetooth = bt
+    return bt
+
+
+def _search_flow(infos, configured=()):
+    _bt_stub(infos)
+    flow = _workflow_flow(configured)
+    flow.hass = object()
+    flow._search_timeout = 0.05
+    flow._search_poll = 0.01
+    return flow
+
+
+def test_user_step_searches_finds_machine_then_login_creates():
+    flow = _search_flow([
+        _info("AA:BB:CC:DD:EE:09", name="TV", uuids=()),
+        _info("AA:BB:CC:DD:EE:01"),
+    ])
+    result = asyncio.run(flow.async_step_user())
+    assert result["step_id"] == "bluetooth_confirm"
+    assert flow._ble_address == "AA:BB:CC:DD:EE:01"
+    created = asyncio.run(flow.async_step_bluetooth_confirm(
+        {"auth_token": ""}))
+    assert created["type"] == "create_entry"
+    assert created["data"]["address"] == "AA:BB:CC:DD:EE:01"
+    assert len(created["data"]["auth_token"]) == 16
     source = (PKG / "config_flow.py").read_text()
     assert "INSTANCE_UNIQUE_ID" not in source
     assert "{CONF_INSTANCE: True}" not in source
-    for gone in ("_discover_and_present", "_discover_bluetooth_machines",
-                 "async_step_discovered", "async_step_not_found",
-                 "async_step_pick", "async_step_manual"):
-        assert not hasattr(_workflow_flow(), gone), gone
+    assert "bluetooth_only" not in source
+
+
+def test_user_step_not_found_readable_retry():
+    flow = _search_flow([_info("AA:BB:CC:DD:EE:09", uuids=())])
+    result = asyncio.run(flow.async_step_user())
+    assert result == {"type": "form", "step_id": "not_found",
+                      "data_schema": {}, "errors": {}}
+    # Retry after machine wakes: same flow finds it.
+    _bt_stub([_info("AA:BB:CC:DD:EE:02")])
+    result = asyncio.run(flow.async_step_not_found({}))
+    assert result["step_id"] == "bluetooth_confirm"
+
+
+def test_user_step_ignores_already_configured_and_picks_multiple():
+    flow = _search_flow(
+        [_info("AA:BB:CC:DD:EE:01")],
+        configured={"AA:BB:CC:DD:EE:01"})
+    assert asyncio.run(flow.async_step_user())["step_id"] == "not_found"
+    flow = _search_flow([
+        _info("AA:BB:CC:DD:EE:01"),
+        _info("AA:BB:CC:DD:EE:02", name="Vertuo Pop"),
+    ])
+    assert asyncio.run(flow.async_step_user())["step_id"] == "pick"
+    result = asyncio.run(flow.async_step_pick(
+        {"address": "AA:BB:CC:DD:EE:02"}))
+    assert result["step_id"] == "bluetooth_confirm"
+    assert flow._ble_name == "Vertuo Pop"
 
 
 def _integration_module():

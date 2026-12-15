@@ -9,19 +9,22 @@ Home Assistant and the Marketplace. Setup/device screenshots are
 pending live verification — none are shown rather than faking them.*
 
 ## Setup
-Machines are discovered via Bluetooth automatically, exactly like
-Nespresso Smart: wake the machine, keep it near Home Assistant or a
-Bluetooth proxy, and add it from its **Discovered** card at the top
-of Settings -> Devices & services. The confirm screen is the
-login/token screen: leave the field empty on a machine that has
-never been paired, or paste the 32 character pairing key from your
-Nespresso account if the Nespresso app already paired it. There is
-no instance to create and no manual setup form — Add integration
-just tells you discovery is automatic. If you created a Nespresso
-Local instance entry with .23/.24, delete that instance entry; it
-does nothing and machines come from Discovered. Only Nespresso
-machines are shown, already-configured machines do not get duplicate
-cards, and no IP/MAC entry is needed.
+Settings -> Devices & services -> Add integration -> Nespresso
+Local. The integration actively searches Bluetooth for your machine
+(only Nespresso machines are shown, never other devices;
+already-configured machines are not offered again), then shows the
+Nespresso Smart login screen, "Confirm Nespresso Machine": leave
+the token field empty on a machine that has never been paired and
+the integration generates its own token, or paste the 32 character
+pairing key from your Nespresso account if the Nespresso app
+already paired it. Submit adds the machine; setup does not wait
+for the first Bluetooth read. A machine can also appear as a
+**Discovered** card at the top of Devices & services and lands on
+the same login screen. If no machine is found, wake it, keep it
+near Home Assistant or a Bluetooth proxy, and search again from
+the not-found screen. No instance, no checkbox, no IP/MAC entry.
+If you created a Nespresso Local instance entry with .23/.24,
+delete that instance entry; it does nothing.
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
@@ -125,7 +128,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.25)
+## Entities, events, options, services (v2026.12.2-local.26)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -221,4 +224,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Local", version
-`2026.12.2-local.25`.
+`2026.12.2-local.26`.

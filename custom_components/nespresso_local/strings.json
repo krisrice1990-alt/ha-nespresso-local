@@ -2,10 +2,9 @@
   "config": {
     "abort": {
       "already_configured": "Machine is already configured.",
-      "bluetooth_only": "This integration discovers machines via Bluetooth automatically. Ensure Bluetooth is enabled and the machine is powered on.",
       "reconfigure_successful": "Reconfiguration was successful",
       "not_supported": "That device is not a supported Nespresso machine.",
-      "instance_no_token": "The Nespresso Local instance has no auth token to change. Add a machine from its Discovered card, then reconfigure that machine entry."
+      "instance_no_token": "The Nespresso Local instance has no auth token to change. Add the machine with Add integration, then reconfigure that machine entry."
     },
     "error": {
       "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture."
@@ -24,6 +23,17 @@
         "data": {
           "auth_token": "Auth token or pairing key"
         }
+      },
+      "pick": {
+        "title": "Choose your Nespresso machine",
+        "description": "More than one Nespresso machine was found. Choose the one to add.",
+        "data": {
+          "address": "Machine"
+        }
+      },
+      "not_found": {
+        "title": "No Nespresso machine found",
+        "description": "No Nespresso machine was found over Bluetooth. Wake the machine, make sure Bluetooth is enabled in Home Assistant and the machine is near Home Assistant or a Bluetooth proxy, then press Submit to search again."
       }
     }
   },
