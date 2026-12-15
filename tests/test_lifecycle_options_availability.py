@@ -1,6 +1,7 @@
 """Regression tests for lifecycle, options and availability (.15).
 
-Lifecycle close/unload, persistent/send-TX/force-brew options, and
+Lifecycle close/unload, persistent/send-TX options, Expert-only
+brew gating, and
 transport-vs-readable-status availability. Simulated HA objects only;
 not live machine verification.
 """
@@ -212,7 +213,7 @@ def test_failed_platform_unload_does_not_close_coordinator():
     _run(run())
 
 
-# -- force_brew_button semantics -------------------------------------------
+# -- Expert-only brew gating (.18) ---------------------------------------
 
 def _entity_module():
     if "nespresso_local.entity" in sys.modules:
@@ -249,24 +250,25 @@ def _entity_module():
     return mod
 
 
-def test_force_brew_button_gates_unknown_and_no_brew_models():
+def test_brew_controls_only_for_identified_expert():
     entity = _entity_module()
     entry = _FakeEntry()
-    # Unknown Venus model: unverified, hidden by default (.17);
-    # explicit force opt-in exposes the experimental control.
+    # Unknown Venus model: unverified, no brew controls (.18 removed
+    # the opt-in; a stale stored option from an older entry is
+    # ignored harmlessly and must not expose them).
     assert entity.supports_brewing(entry, _coordinator()) is False
-    forced_unknown = _coordinator({"force_brew_button": True})
-    assert entity.supports_brewing(entry, forced_unknown) is True
-    # Known Vertuo Next platform code: hidden unless forced.
-    coord = _coordinator(name="Vertuo Next CV1")
-    entry.data = {**entry.data, "name": "Vertuo Next CV1"}
-    assert entity.supports_brewing(entry, coord) is False
-    forced = _coordinator({"force_brew_button": True},
-                          name="Vertuo Next CV1")
-    assert entity.supports_brewing(entry, forced) is True
-    # Expert always supports brewing.
-    expert = _coordinator(name="Vertuo Expert CV1")
-    entry.data = {**entry.data, "name": "Vertuo Expert CV1"}
+    stale = _coordinator({"force_brew_button": True})
+    assert entity.supports_brewing(entry, stale) is False
+    assert not hasattr(stale, "force_brew_button")
+    # Known no-brew models: never, stale option or not.
+    for name in ("Vertuo Next CV1", "Vertuo Pop CV2",
+                 "Vertuo Creatista CV5"):
+        coord = _coordinator({"force_brew_button": True}, name=name)
+        entry.data = {**entry.data, "name": name}
+        assert entity.supports_brewing(entry, coord) is False, name
+    # Identified Expert supports brewing.
+    expert = _coordinator(name="Vertuo Expert")
+    entry.data = {**entry.data, "name": "Vertuo Expert"}
     assert entity.supports_brewing(entry, expert) is True
 
 
@@ -463,8 +465,7 @@ def test_diagnostics_distinguish_and_do_not_leak():
         assert result["encryption_required"] is True
         assert result["failure_reason"] == "encryption_required"
         assert result["options"] == {
-            "persistent_connection": True, "send_tx_level": False,
-            "force_brew_button": True}
+            "persistent_connection": True, "send_tx_level": False}
         assert ADDRESS not in repr(result)
         assert "8a1b2c3d4e5f6071" not in repr(result)
         await coord.async_close()

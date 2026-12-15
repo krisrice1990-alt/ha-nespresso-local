@@ -216,11 +216,7 @@
           "persistent_connection": "Persistent Bluetooth connection",
           "send_tx_level": "Send TX level request during onboarding",
           "descaling_capsules": "Capsules between descaling reminders",
-          "descaling_days": "Days between descaling reminders",
-          "force_brew_button": "Show experimental brew button"
-        },
-        "data_description": {
-          "force_brew_button": "Only the Nespresso Expert is known to brew over Bluetooth. On other or unrecognised Vertuo models the brew command is experimental: the machine may acknowledge it and stay idle. Turn this on only if you want to try it anyway, with a cup under the spout."
+          "descaling_days": "Days between descaling reminders"
         }
       }
     }

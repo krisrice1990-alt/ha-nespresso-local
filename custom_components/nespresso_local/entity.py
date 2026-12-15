@@ -46,17 +46,15 @@ def supports_brewing(entry: ConfigEntry,
                      coordinator: NespressoCoordinator) -> bool:
     """Whether to offer brew button/settings.
 
-    Only an Expert is known to brew with this frame, so it is the
-    only model that gets brew controls by default. Known Vertuo
+    Only an identified Expert is known to brew with this frame, so
+    it is the only model that gets brew controls. Known Vertuo
     Next/Pop/Creatista platform codes acknowledge the frame and stay
-    idle, and an unknown Venus platform is unverified: both get no
-    brew controls unless the user explicitly opts in with
-    force_brew_button, accepting that the command is experimental
-    on their model and may be acknowledged without brewing.
+    idle, and an unknown Venus platform is unverified: neither gets
+    brew controls, and there is no opt-in for them.
     """
     if coordinator.family != FAMILY_VERTUO_NEXT or not coordinator.address:
         return False
-    return is_expert(entry, coordinator) or coordinator.force_brew_button
+    return is_expert(entry, coordinator)
 
 
 class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):

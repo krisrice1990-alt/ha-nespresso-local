@@ -28,7 +28,7 @@ from .ble_client import (
 from .client import DiscoveredMachine, async_discover
 from .const import (
     CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_DESCALING_CAPSULES,
-    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_FORCE_BREW_BUTTON, CONF_NAME,
+    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_NAME,
     CONF_PERSISTENT_CONNECTION, CONF_SCAN_INTERVAL, CONF_SEND_TX_LEVEL,
     DEFAULT_DESCALING_CAPSULES, DEFAULT_DESCALING_DAYS,
     DEFAULT_SCAN_INTERVAL, DOMAIN,
@@ -60,8 +60,6 @@ class NespressoOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(CONF_DESCALING_DAYS, default=opts.get(
                     CONF_DESCALING_DAYS, DEFAULT_DESCALING_DAYS)):
                     vol.All(vol.Coerce(int), vol.Range(min=1, max=3650)),
-                vol.Required(CONF_FORCE_BREW_BUTTON, default=opts.get(
-                    CONF_FORCE_BREW_BUTTON, False)): bool,
             }))
 
 

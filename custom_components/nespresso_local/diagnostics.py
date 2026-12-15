@@ -36,8 +36,6 @@ async def async_get_config_entry_diagnostics(
                 coordinator and coordinator.persistent),
             "send_tx_level": bool(
                 coordinator and coordinator.send_tx_level),
-            "force_brew_button": bool(
-                coordinator and coordinator.force_brew_button),
         },
         "counters": {
             "brew_total": coordinator.brew_total if coordinator else None,

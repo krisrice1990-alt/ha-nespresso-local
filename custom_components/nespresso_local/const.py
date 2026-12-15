@@ -12,7 +12,6 @@ CONF_PERSISTENT_CONNECTION = "persistent_connection"
 CONF_SEND_TX_LEVEL = "send_tx_level"
 CONF_DESCALING_CAPSULES = "descaling_capsules"
 CONF_DESCALING_DAYS = "descaling_days"
-CONF_FORCE_BREW_BUTTON = "force_brew_button"
 DEFAULT_DESCALING_CAPSULES = 300
 DEFAULT_DESCALING_DAYS = 90
 
@@ -21,10 +20,10 @@ FAMILY_VERTUO_NEXT = "vertuo_next"
 FAMILY_VMINI = "vmini"
 
 # Venus platform codes (same table Nespresso Smart uses). Only an
-# Expert is known to brew with the brew frame, so brew button/settings
-# are offered by default only there. Models known to acknowledge the
-# frame and stay idle, and unknown Venus platforms, get them only
-# when the user opts in with force_brew_button.
+# identified Expert is known to brew with the brew frame, so brew
+# button/settings are offered only there. Models known to acknowledge
+# the frame and stay idle, and unknown Venus platforms, never get
+# brew controls; unknown-model brew support is out of scope.
 VERTUO_PLATFORM_NAMES = {
     "CV1": "Vertuo Next",
     "DV1": "Vertuo Next",

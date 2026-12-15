@@ -1,5 +1,13 @@
 # Nespresso Smart Local — Home Assistant integration
 
+![Nespresso Smart Local logo](custom_components/nespresso_local/brand/logo.png)
+
+*Brand artwork: the horizontal logo above and the square
+[integration icon](custom_components/nespresso_local/brand/icon.png)
+ship in the integration's `brand/` folder for Home Assistant and the
+Marketplace. Setup/device screenshots are pending live verification —
+none are shown rather than faking them.*
+
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
   advertised Nespresso service UUID (only the coffee maker is ever shown,
@@ -16,11 +24,10 @@
   Unknown stays unknown, never fake-healthy.
 - **Brew + settings, the Nespresso Smart way**: Brew button with brew-type (ristretto/espresso/lungo/
   hot water/americano) and temperature (low/medium/high) selects,
-  shown by default only on an Expert (the only model known to brew
+  shown only on an identified Expert (the only model known to brew
   over Bluetooth); on other or unrecognised Vertuo models they are
-  hidden unless you turn on **Show experimental brew button** in the
-  options, accepting the machine may acknowledge the command and
-  stay idle; water-hardness (0-4) and capsule-counter numbers
+  never shown — there is no opt-in, because those machines may
+  acknowledge the command and stay idle; water-hardness (0-4) and capsule-counter numbers
   written with readback confirmation; Barista recipe/language selects;
   VMini firmware-update-check button. Writes happen **only** when you
   press/set them — never automatically, never at startup. No cleaning
@@ -88,7 +95,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.17)
+## Entities, events, options, services (v2026.12.2-local.18)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -106,14 +113,14 @@ re-baselines it), a brewing-duration timer sensor, a state-change event
 entity, device triggers (brewing started/finished, error, ready,
 standby, descaling needed, water tank empty), and an options flow
 (scan interval, persistent connection, send TX level, descaling
-capsule/day thresholds, show experimental brew button). The options are wired:
+capsule/day thresholds). The options are wired:
 persistent connection reuses one coordinator-owned Bluetooth client/link
-until unload (non-persistent disconnects after each poll/action), send
-TX level reaches onboarding, and the experimental brew opt-in follows Nespresso
-Smart in spirit, stricter in gating — only an Expert gets brew
-controls by default; known Vertuo Next/Pop/Creatista platform codes
-and unknown Venus platforms get them only with the experimental
-brew opt-in on.
+until unload (non-persistent disconnects after each poll/action), and send
+TX level reaches onboarding. Brew gating is stricter than Nespresso
+Smart: only an identified Expert gets brew controls; known Vertuo
+Next/Pop/Creatista platform codes and unknown Venus platforms never
+do (the earlier experimental opt-in was removed in .18; a stale
+stored option is ignored).
 Transport Reachable is diagnostic only: if authenticated machine status
 cannot be read (auth, encryption, unavailable, or the LAN port probe),
 the coordinator update fails and machine entities are unavailable rather
@@ -142,8 +149,8 @@ understand.
    paste the 32 character pairing key if the app already paired it.
 5. Check the entities: machine state, water, firmware, Wi-Fi status.
    If auth is refused, check the log lines for the reason.
-6. Brew test (Expert, or turn on Show experimental brew button in
-   the options first on other/unrecognised Vertuo models): cup under
+6. Brew test (identified Expert only — other/unrecognised Vertuo
+   models have no brew controls): cup under
    spout, fresh capsule, lever closed, machine
    `ready`. Pick brew type/temperature, press **Brew** once. Report
    whether it brewed, refused (exact message), or did nothing.
@@ -169,4 +176,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.17`.
+`2026.12.2-local.18`.

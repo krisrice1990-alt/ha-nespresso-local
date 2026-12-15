@@ -36,7 +36,6 @@ from .const import (
     CONF_DESCALING_CAPSULES,
     CONF_DESCALING_DAYS,
     CONF_FAMILY,
-    CONF_FORCE_BREW_BUTTON,
     CONF_HOST,
     CONF_NAME,
     CONF_PERSISTENT_CONNECTION,
@@ -69,7 +68,6 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         self.entry_id = entry_id
         self.persistent = bool(options.get(CONF_PERSISTENT_CONNECTION, False))
         self.send_tx_level = bool(options.get(CONF_SEND_TX_LEVEL, True))
-        self.force_brew_button = bool(options.get(CONF_FORCE_BREW_BUTTON, False))
         self.descaling_capsules = int(options.get(
             CONF_DESCALING_CAPSULES, DEFAULT_DESCALING_CAPSULES))
         self.descaling_days = int(options.get(
