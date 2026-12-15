@@ -10,21 +10,21 @@ pending live verification — none are shown rather than faking them.*
 
 ## Setup workflow
 **Instance -> Submit -> automatic discovery.** Settings -> Devices &
-services -> Add integration -> "Nespresso Local" shows a setup form;
-nothing is scanned until you press **Submit**. Submitting automatically
-discovers supported Nespresso machines nearby (Bluetooth advertisements
-carrying a Nespresso service UUID only — unrelated and name-only devices
-are ignored, already-configured machines are not offered again) and
-presents them to add: one machine goes straight to the confirm step,
-several give a pick list, none gives a clear search-again screen (wake
-the machine; no IP/MAC entry needed). Machines Home Assistant hears on
-its own also appear under **Discovered** at the top of Devices &
-services, via the manifest Bluetooth matchers — add from that card the
-same way. Precisely: Home Assistant has no separate parent "instance"
-entry for this integration, and Nespresso Smart has none either — there
-is one config entry per machine, created when you add the discovered
-machine. The confirm step explains the optional auth token/pairing key
-in its text; there is no acknowledgement checkbox.
+services -> Add integration -> "Nespresso Local" shows the instance
+setup form. Pressing **Submit creates the instance entry and closes
+the dialog immediately** — it does not search, wait, or hold the
+dialog open, even if no machine is awake or in range. Home Assistant's
+background discovery (manifest Bluetooth service-UUID matchers)
+independently presents supported machines as **Discovered** cards at
+the top of Devices & services; add your machine from its card. Only
+Nespresso machines are shown — unrelated and name-only Bluetooth
+devices are ignored, already-configured machines do not get duplicate
+cards, and no IP/MAC entry is needed. Precisely: there is one instance
+entry (created by Submit, no entities of its own) plus one config
+entry per machine, created when you add it from its Discovered card;
+machine identities and pairing credentials are preserved. The confirm
+step explains the optional auth token/pairing key in its text; there
+is no acknowledgement checkbox.
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
@@ -37,8 +37,8 @@ in its text; there is no acknowledgement checkbox.
   connectivity firmware, serial, Wi-Fi status/SSID/IP and IoT market
   (Venus/Vertuo Next family; Barista and VMini/Vertuo Up basics included).
 - LAN fallback is narrow and explicit: Home Assistant DHCP/zeroconf
-  discovery, mDNS/SSDP queries during setup, or a host/IP you enter
-  or confirm (reachability and open ports only — no verified LAN
+  discovery or a host/IP from a DHCP/zeroconf candidate
+  (reachability and open ports only — no verified LAN
   protocol exists). There is **no active subnet scan**: setup never
   sweeps your /24 or probes other LAN devices; the only host ever
   port-probed is the one you entered/confirmed, a DHCP/zeroconf
@@ -122,7 +122,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.22)
+## Entities, events, options, services (v2026.12.2-local.23)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -174,8 +174,9 @@ understand.
 1. Update in the Marketplace, restart Home Assistant.
 2. Wake the coffee maker, keep it in Bluetooth range.
 3. Settings -> Devices & services -> Add integration ->
-   "Nespresso Local", press Submit, and pick the automatically
-   discovered machine (or accept it under Discovered).
+   "Nespresso Local", press Submit (dialog closes right away),
+   then add the machine from its Discovered card at the top of
+   Devices & services.
 4. "Confirm Nespresso Machine": paste the 32 character pairing key
    if the app already paired it. Only if the machine was never
    paired, leave the token empty
@@ -199,9 +200,9 @@ Home Assistant 2026.11+ renamed the community store to the **Marketplace**
 2. Paste `https://github.com/krisrice1990-alt/ha-nespresso-local`
    (connect GitHub in the Marketplace if it asks — needed for custom repos)
 3. Install **Nespresso Local**, restart Home Assistant
-4. Add the integration as in Next test above. Bluetooth/DHCP/
-   zeroconf discovery finds the machine after Submit; no IP entry
-   or subnet scan is needed.
+4. Add the integration as in Next test above. Submit closes
+   immediately; background Bluetooth discovery then shows the
+   machine under Discovered. No IP entry or subnet scan is needed.
 
 ## Modelled on Nespresso Smart v2026.12.2
 This build follows
@@ -212,4 +213,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Local", version
-`2026.12.2-local.22`.
+`2026.12.2-local.23`.

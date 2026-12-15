@@ -13,13 +13,18 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .ble_client import generate_auth_token, normalize_auth_token
-from .const import CONF_ADDRESS, CONF_AUTH_TOKEN, DOMAIN
+from .const import CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_INSTANCE, DOMAIN
 from .coordinator import NespressoCoordinator
 
 PLATFORMS = ["binary_sensor", "button", "event", "number", "select", "sensor"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.data.get(CONF_INSTANCE):
+        # Instance entry: Submit created it and closed; machines are
+        # added separately from HA background-discovery cards. No
+        # coordinator, entities, or platforms for the instance.
+        return True
     data = dict(entry.data)
     if data.get(CONF_ADDRESS) and normalize_auth_token(
         data.get(CONF_AUTH_TOKEN) or ""
@@ -171,6 +176,8 @@ def _register_services(hass: HomeAssistant) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.data.get(CONF_INSTANCE):
+        return True
     unloaded = await hass.config_entries.async_unload_platforms(
         entry, PLATFORMS)
     if unloaded:

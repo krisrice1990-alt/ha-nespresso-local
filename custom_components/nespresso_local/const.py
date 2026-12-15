@@ -4,6 +4,8 @@ CONF_ADDRESS = "address"
 CONF_FAMILY = "family"
 CONF_NAME = "name"
 CONF_AUTH_TOKEN = "auth_token"
+CONF_INSTANCE = "instance"
+INSTANCE_UNIQUE_ID = "nespresso_local_instance"
 DEFAULT_SCAN_INTERVAL = 60  # seconds, same as Nespresso Smart v2026.12.2
 
 # Options, same keys/defaults as Nespresso Smart.

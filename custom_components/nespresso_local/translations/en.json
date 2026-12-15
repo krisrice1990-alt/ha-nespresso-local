@@ -1,30 +1,16 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Machine is already configured.",
+      "already_configured": "Already configured.",
       "bluetooth_only": "This integration discovers machines via Bluetooth automatically. Ensure Bluetooth is enabled and the machine is powered on.",
       "reconfigure_successful": "Reconfiguration was successful",
-      "not_supported": "That device is not a supported Nespresso machine."
+      "not_supported": "That device is not a supported Nespresso machine.",
+      "instance_no_token": "The Nespresso Local instance has no auth token to change. Add a machine from its Discovered card, then reconfigure that machine entry."
     },
     "error": {
-      "host_required": "Host is required",
       "invalid_auth_token": "That is neither a pairing key nor an auth token. Expected 32 hex characters from your Nespresso account, or 16 from a Bluetooth capture."
     },
     "step": {
-      "pick": {
-        "title": "Pick your Nespresso machine",
-        "description": "Found a Nespresso machine on your network.",
-        "data": {
-          "host": "Device"
-        }
-      },
-      "manual": {
-        "title": "Nespresso Local",
-        "description": "Manual fallback only. Automatic discovery found no machine over Bluetooth. Wake it and search again from the previous step, or enter its host/IP below. No subnet scan is performed; only a host you enter or confirm is ever probed.",
-        "data": {
-          "host": "Host / IP address"
-        }
-      },
       "bluetooth_confirm": {
         "title": "Confirm Nespresso Machine",
         "description": "Found {name}. If this machine has never been paired, leave the field below empty and submit: the integration will generate its own token and pair with the machine. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account instead, so both keep working (or the 16 character auth token from a Bluetooth capture). Note: a machine paired with a generated token may reject other tokens and the Nespresso app until it is factory reset, so only leave the field empty for a machine that has never been paired.",
@@ -44,21 +30,7 @@
       },
       "user": {
         "title": "Nespresso Local",
-        "description": "Submit to automatically discover supported Nespresso machines nearby. Wake your machine and keep it near Home Assistant or a Bluetooth proxy first. Only Nespresso machines are shown — other Bluetooth devices are ignored. Machines Home Assistant hears on its own also appear under Discovered in Devices & services."
-      },
-      "discovered": {
-        "title": "Discovered Nespresso machines",
-        "description": "Choose the machine to add. You will then confirm it, with an optional auth token or pairing key.",
-        "data": {
-          "address": "Machine"
-        }
-      },
-      "not_found": {
-        "title": "No Nespresso machine found",
-        "description": "No supported machine was heard. Wake it up, make sure Bluetooth is enabled, and keep it near Home Assistant or a Bluetooth proxy, then search again — no IP or MAC address is needed. Entering a host/IP manually is available only as a fallback.",
-        "data": {
-          "action": "What next"
-        }
+        "description": "Press Submit to set up Nespresso Local. This closes right away — it does not search or wait. Home Assistant then discovers supported Nespresso machines in the background and shows them under Discovered at the top of Devices & services; add your machine from its card there. Wake the machine and keep it near Home Assistant or a Bluetooth proxy so it can be heard. Only Nespresso machines are shown — other Bluetooth devices are ignored, and no IP or MAC address is needed."
       }
     }
   },

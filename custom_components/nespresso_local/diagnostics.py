@@ -4,12 +4,14 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import CONF_INSTANCE, DOMAIN
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict:
+    if entry.data.get(CONF_INSTANCE):
+        return {"instance": True}
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     data = None
     if coordinator is not None:

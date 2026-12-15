@@ -1,27 +1,24 @@
-"""Config flow: instance -> Submit -> automatic discovery.
+"""Config flow: instance -> Submit -> background discovery.
 
-Home Assistant has no parent "instance" entry for this integration
-(Nespresso Smart has none either): there is one config entry per
-machine. The user-visible workflow matches the requirement anyway:
-Add integration shows a simple setup form first (no scanning before
-Submit); submitting it automatically discovers supported machines
-(advertisements carrying a Nespresso service UUID only -- unrelated
-and name-only devices are ignored, already-configured machines are
-excluded) and presents them to add. Machines HA hears on its own
-also appear under Discovered via the manifest Bluetooth matchers
-(async_step_bluetooth). Confirm takes an optional auth token, the
-Nespresso Smart way; no acknowledgement checkbox.
+Add integration shows the instance setup form; pressing Submit
+creates the instance entry and closes the dialog immediately --
+it never scans or waits for a machine, awake or not. Home
+Assistant's background discovery (manifest Bluetooth service-UUID
+matchers) independently presents supported machines as Discovered
+cards at the top of Devices & services; the user adds a machine
+from its card (async_step_bluetooth -> confirm, optional auth
+token explained in text, no acknowledgement checkbox). One
+additional config entry per machine; machine identities and
+pairing credentials are unchanged.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST as HA_CONF_HOST
-from homeassistant.helpers import selector
 
 from .ble_client import (
     FAMILY_NAMES,
@@ -30,13 +27,12 @@ from .ble_client import (
     normalize_auth_token,
     resolve_auth_token,
 )
-from .client import DiscoveredMachine
 from .const import (
     CONF_ADDRESS, CONF_AUTH_TOKEN, CONF_DESCALING_CAPSULES,
-    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_NAME,
+    CONF_DESCALING_DAYS, CONF_FAMILY, CONF_INSTANCE, CONF_NAME,
     CONF_PERSISTENT_CONNECTION, CONF_SCAN_INTERVAL, CONF_SEND_TX_LEVEL,
     DEFAULT_DESCALING_CAPSULES, DEFAULT_DESCALING_DAYS,
-    DEFAULT_SCAN_INTERVAL, DOMAIN,
+    DEFAULT_SCAN_INTERVAL, DOMAIN, INSTANCE_UNIQUE_ID,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +42,10 @@ class NespressoOptionsFlow(config_entries.OptionsFlow):
     """Options matching Nespresso Smart's."""
 
     async def async_step_init(self, user_input=None):
+        entry = getattr(self, "config_entry", None)
+        if entry is not None and entry.data.get(CONF_INSTANCE):
+            # Instance entry has no machine options.
+            return self.async_create_entry(data={})
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         opts = self.config_entry.options
@@ -76,9 +76,6 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return NespressoOptionsFlow()
 
     def __init__(self) -> None:
-        self._found: list[DiscoveredMachine] = []
-        self._discovered: dict[str, object] = {}
-        self._discovery_wait_seconds = 30
         self._ble_address: str | None = None
         self._ble_family: str | None = None
         self._ble_name: str = "Nespresso"
@@ -142,6 +139,8 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input=None):
         """Replace the stored auth token, like Nespresso Smart."""
         entry = self._get_reconfigure_entry()
+        if entry.data.get(CONF_INSTANCE):
+            return self.async_abort(reason="instance_no_token")
         errors = {}
         if user_input is not None:
             auth = normalize_auth_token(user_input.get(CONF_AUTH_TOKEN) or "")
@@ -163,167 +162,22 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    def _bluetooth_service_infos(self):
-        """Connectable advertisements HA currently hears.
-
-        Connectable only: the coordinator connects with
-        connectable=True, so an entry created from a machine only a
-        non-connectable scanner can see would never answer.
-        Connectable proxies count.
-        """
-        try:
-            from homeassistant.components import bluetooth
-        except ImportError:
-            return []
-        return bluetooth.async_discovered_service_info(
-            self.hass, connectable=True
-        )
-
-    async def _discover_bluetooth_machines(self):
-        """Automatically discover supported machines only.
-
-        UUID-matched advertisements only (unrelated and name-only
-        devices ignored), deduped by address, already-configured
-        machines excluded so no duplicates are offered. Waits up to
-        the discovery window for a sleeping machine to advertise;
-        once one is found, a short grace period collects any others
-        so multiple machines can be offered as a pick list.
-        """
-        found: dict[str, object] = {}
-        wait = self._discovery_wait_seconds
-        for attempt in range(wait + 1):
-            for info in self._bluetooth_service_infos():
-                if family_from_service_uuids(info.service_uuids):
-                    found[info.address.upper()] = info
-            if found and attempt >= 2:
-                break
-            if attempt < wait:
-                await asyncio.sleep(1)
-        configured = set()
-        current_ids = getattr(self, "_async_current_ids", None)
-        if current_ids is not None:
-            configured = {str(uid).upper() for uid in current_ids()}
-        return [info for uid, info in found.items()
-                if uid not in configured]
-
-    # -- Instance -> Submit -> automatic discovery --------------------
+    # -- Instance -> Submit (closes promptly) -------------------------
     async def async_step_user(self, user_input=None):
-        """Setup form first; discovery only after Submit."""
+        """Instance setup form; Submit closes immediately.
+
+        No scanning or waiting here, even if no machine is awake or
+        in range: Home Assistant background discovery presents
+        supported machines as Discovered cards independently.
+        """
         if user_input is None:
             return self.async_show_form(
                 step_id="user", data_schema=vol.Schema({})
             )
-        return await self._discover_and_present()
-
-    async def _discover_and_present(self):
-        machines = await self._discover_bluetooth_machines()
-        if len(machines) == 1:
-            return await self.async_step_bluetooth(machines[0])
-        if machines:
-            self._discovered = {
-                info.address.upper(): info for info in machines
-            }
-            return await self.async_step_discovered()
-        return await self.async_step_not_found()
-
-    async def async_step_discovered(self, user_input=None):
-        """Pick which discovered machine to add."""
-        if user_input is not None:
-            info = self._discovered.get(
-                str(user_input[CONF_ADDRESS]).upper()
-            )
-            if info is not None:
-                return await self.async_step_bluetooth(info)
-        options = [
-            selector.SelectOptionDict(
-                value=uid,
-                label=info.name or f"Nespresso ({uid})",
-            )
-            for uid, info in self._discovered.items()
-        ]
-        return self.async_show_form(
-            step_id="discovered",
-            data_schema=vol.Schema(
-                {vol.Required(CONF_ADDRESS): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options,
-                        mode=selector.SelectSelectorMode.LIST,
-                    )
-                )}
-            ),
-        )
-
-    async def async_step_not_found(self, user_input=None):
-        """No machine heard: retry discovery or manual fallback.
-
-        No IP/MAC entry is required to retry -- wake the machine
-        and submit again. Manual host entry stays available as an
-        explicit fallback only.
-        """
-        if user_input is not None:
-            if user_input.get("action") == "manual":
-                return await self.async_step_manual()
-            return await self._discover_and_present()
-        return self.async_show_form(
-            step_id="not_found",
-            data_schema=vol.Schema(
-                {vol.Required("action", default="retry"):
-                    selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(
-                                    value="retry",
-                                    label="Search again",
-                                ),
-                                selector.SelectOptionDict(
-                                    value="manual",
-                                    label="Enter host/IP manually",
-                                ),
-                            ],
-                            mode=selector.SelectSelectorMode.LIST,
-                        )
-                    )}
-            ),
-        )
-
-    async def async_step_pick(self, user_input=None):
-        if user_input is not None:
-            host = user_input[HA_CONF_HOST]
-            if host == "__manual__":
-                return await self.async_step_manual()
-            return await self._create_host(host)
-        options = [
-            selector.SelectOptionDict(value=d.host, label=d.label)
-            for d in self._found
-        ]
-        options.append(
-            selector.SelectOptionDict(
-                value="__manual__", label="Not listed — enter IP manually"
-            )
-        )
-        return self.async_show_form(
-            step_id="pick",
-            data_schema=vol.Schema(
-                {vol.Required(HA_CONF_HOST): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options, mode=selector.SelectSelectorMode.LIST
-                    )
-                )}
-            ),
-        )
-
-    async def async_step_manual(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            host = user_input[HA_CONF_HOST].strip()
-            if not host:
-                errors["base"] = "host_required"
-            else:
-                return await self._create_host(host)
-        return self.async_show_form(
-            step_id="manual",
-            data_schema=vol.Schema({vol.Required(HA_CONF_HOST): str}),
-            errors=errors,
+        await self.async_set_unique_id(INSTANCE_UNIQUE_ID)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title="Nespresso Local", data={CONF_INSTANCE: True}
         )
 
     async def async_step_dhcp(self, discovery_info):
