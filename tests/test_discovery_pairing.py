@@ -58,12 +58,20 @@ class _ConfigFlow:
 
     def __init__(self):
         self.context = {}
+        self._configured_ids = set()
 
     async def async_set_unique_id(self, uid):
         self._unique_id = uid
 
+    def _async_current_ids(self):
+        return set(self._configured_ids)
+
     def _abort_if_unique_id_configured(self):
-        pass
+        if getattr(self, "_unique_id", None) in self._configured_ids:
+            raise _AbortFlow("already_configured")
+
+    def async_abort(self, reason=None):
+        return {"type": "abort", "reason": reason}
 
     def async_create_entry(self, title=None, data=None):
         return {"type": "create_entry", "title": title, "data": data}
@@ -78,6 +86,10 @@ class _ConfigFlow:
 
 
 class _OptionsFlow:
+    pass
+
+
+class _AbortFlow(Exception):
     pass
 
 
@@ -216,3 +228,101 @@ def test_translations_en_mirrors_strings_and_no_checkbox():
         assert "pairing_ack" not in text
         assert "Nespresso Smart Local" not in text
     assert not hasattr(const, "CONF_PAIRING_ACK")
+
+
+# -- 3. instance -> Submit -> automatic discovery (.22) ---------------
+import types as _types
+
+VENUS_UUID = "06aa1910-f22a-11e3-9daa-0002a5d5c51b"
+
+
+def _info(address, name="Vertuo Next", uuids=(VENUS_UUID,)):
+    return _types.SimpleNamespace(
+        address=address, name=name, service_uuids=list(uuids))
+
+
+def _workflow_flow(infos, configured=()):
+    flow = config_flow.NespressoLocalConfigFlow()
+    flow.context = {}
+    flow._discovery_wait_seconds = 0
+    flow._configured_ids = set(configured)
+    flow._bluetooth_service_infos = lambda: list(infos)
+    return flow
+
+
+def test_user_step_shows_form_before_scanning():
+    flow = _workflow_flow([_info("AA:BB:CC:DD:EE:01")])
+    scanned = []
+    flow._bluetooth_service_infos = lambda: scanned.append(1) or []
+    result = asyncio.run(flow.async_step_user())
+    assert result["type"] == "form" and result["step_id"] == "user"
+    assert scanned == [], "no scanning before Submit"
+
+
+def test_submit_discovers_single_machine_to_confirm():
+    flow = _workflow_flow([_info("AA:BB:CC:DD:EE:01")])
+    result = asyncio.run(flow.async_step_user({}))
+    assert result["type"] == "form"
+    assert result["step_id"] == "bluetooth_confirm"
+    assert flow._ble_address == "AA:BB:CC:DD:EE:01"
+
+
+def test_submit_ignores_unrelated_and_name_only():
+    flow = _workflow_flow([
+        _info("AA:BB:CC:DD:EE:02", name="Nespresso Vertuo", uuids=()),
+        _info("AA:BB:CC:DD:EE:03", name="Headphones",
+              uuids=("0000180a-0000-1000-8000-00805f9b34fb",)),
+    ])
+    result = asyncio.run(flow.async_step_user({}))
+    assert result["step_id"] == "not_found"
+
+
+def test_submit_excludes_already_configured():
+    flow = _workflow_flow(
+        [_info("AA:BB:CC:DD:EE:01")],
+        configured={"AA:BB:CC:DD:EE:01"})
+    result = asyncio.run(flow.async_step_user({}))
+    assert result["step_id"] == "not_found"
+
+
+def test_submit_multiple_machines_pick_list():
+    flow = _workflow_flow([
+        _info("AA:BB:CC:DD:EE:01"),
+        _info("AA:BB:CC:DD:EE:02", name="Vertuo Pop"),
+    ])
+    result = asyncio.run(flow.async_step_user({}))
+    assert result["step_id"] == "discovered"
+    result = asyncio.run(
+        flow.async_step_discovered({"address": "AA:BB:CC:DD:EE:02"}))
+    assert result["step_id"] == "bluetooth_confirm"
+    assert flow._ble_name == "Vertuo Pop"
+
+
+def test_none_found_retry_without_ip_mac():
+    flow = _workflow_flow([])
+    result = asyncio.run(flow.async_step_user({}))
+    assert result["step_id"] == "not_found"
+    # Machine wakes up; retry finds it, no IP/MAC entry.
+    flow._bluetooth_service_infos = lambda: [_info("AA:BB:CC:DD:EE:01")]
+    result = asyncio.run(flow.async_step_not_found({"action": "retry"}))
+    assert result["step_id"] == "bluetooth_confirm"
+    en = json.loads((PKG / "translations" / "en.json").read_text())
+    assert "no IP or MAC" in en["config"]["step"]["not_found"]["description"]
+    assert "Submit" in en["config"]["step"]["user"]["description"]
+
+
+def test_bluetooth_discovered_card_path_and_duplicate_abort():
+    flow = _workflow_flow([])
+    result = asyncio.run(flow.async_step_bluetooth(
+        _info("AA:BB:CC:DD:EE:01")))
+    assert result["step_id"] == "bluetooth_confirm"
+    dup = _workflow_flow([], configured={"AA:BB:CC:DD:EE:01"})
+    try:
+        asyncio.run(dup.async_step_bluetooth(_info("AA:BB:CC:DD:EE:01")))
+        raise AssertionError("duplicate must abort")
+    except _AbortFlow:
+        pass
+    unrelated = _workflow_flow([])
+    result = asyncio.run(unrelated.async_step_bluetooth(
+        _info("AA:BB:CC:DD:EE:09", name="Nespresso", uuids=())))
+    assert result == {"type": "abort", "reason": "not_supported"}
