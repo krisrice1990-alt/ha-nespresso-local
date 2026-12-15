@@ -65,6 +65,7 @@ def test_vmini_shadow_extras():
 def test_descaling_math():
     assert models.brews_until_descaling(300, 250) == 50
     assert models.brews_until_descaling(300, 400) == 0
+    assert models.brews_until_descaling(300, None) is None
     assert models.days_until_descaling(90, 10) == 80
     assert models.days_until_descaling(90, None) is None
 

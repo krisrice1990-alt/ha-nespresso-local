@@ -108,7 +108,10 @@ def machine_triggers(old, new) -> list[str]:
     return out
 
 
-def brews_until_descaling(threshold: int, since: int) -> int:
+def brews_until_descaling(threshold: int,
+                          since: int | None) -> int | None:
+    if since is None:
+        return None
     return max(0, threshold - since)
 
 

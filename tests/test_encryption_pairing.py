@@ -383,3 +383,34 @@ def test_att_pairing_failure_is_proved_not_inferred():
         assert fake.pair_calls == 1
     finally:
         ble.forget_encryption(address)
+
+
+def test_state3_warning_says_onboarding_attempted_no_factory_reset():
+    client = ble.NespressoBleClient(_address(), ble.FAMILY_VERTUO_NEXT)
+    records = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+
+    handler = _Capture()
+    ble._LOGGER.addHandler(handler)
+    old_level = ble._LOGGER.level
+    ble._LOGGER.setLevel(logging.DEBUG)
+    try:
+        client._warn_refused(3, Exception("Read not permitted"))
+        state3_text = "\n".join(records)
+        records.clear()
+        # Temporary/final still carry pairing-key guidance: that is
+        # where the evidence supports it.
+        client._warn_refused(2, Exception("Read not permitted"))
+        final_text = "\n".join(records)
+    finally:
+        ble._LOGGER.removeHandler(handler)
+        ble._LOGGER.setLevel(old_level)
+    assert "pairing state undefined" in state3_text
+    assert "treated as unpaired" in state3_text
+    assert "onboarding" in state3_text
+    assert "did not complete" in state3_text
+    assert "factory reset" not in state3_text.lower()
+    assert "pairing key" in final_text

@@ -8,7 +8,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     DOMAIN,
     FAMILY_VERTUO_NEXT,
-    NO_BREW_PLATFORM_CODES,
     VERTUO_PLATFORM_NAMES,
 )
 from .coordinator import NespressoCoordinator
@@ -45,18 +44,19 @@ def is_expert(entry: ConfigEntry,
 
 def supports_brewing(entry: ConfigEntry,
                      coordinator: NespressoCoordinator) -> bool:
-    """Whether to offer brew button/settings, as Nespresso Smart does.
+    """Whether to offer brew button/settings.
 
-    Known Vertuo Next/Pop/Creatista platform codes acknowledge the
-    brew frame and stay idle, so they get no brew controls unless
-    force_brew_button is on. An unknown Venus model still gets them
-    (that is how a new model gets tested), and an Expert always does.
+    Only an Expert is known to brew with this frame, so it is the
+    only model that gets brew controls by default. Known Vertuo
+    Next/Pop/Creatista platform codes acknowledge the frame and stay
+    idle, and an unknown Venus platform is unverified: both get no
+    brew controls unless the user explicitly opts in with
+    force_brew_button, accepting that the command is experimental
+    on their model and may be acknowledged without brewing.
     """
     if coordinator.family != FAMILY_VERTUO_NEXT or not coordinator.address:
         return False
-    if is_expert(entry, coordinator) or coordinator.force_brew_button:
-        return True
-    return platform_code(entry, coordinator) not in NO_BREW_PLATFORM_CODES
+    return is_expert(entry, coordinator) or coordinator.force_brew_button
 
 
 class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):

@@ -85,7 +85,11 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         # persisted like Nespresso Smart (its counters live on the
         # coordinator, not the machine).
         self.brew_total = 0
-        self.brews_since_descaling = 0
+        # Observed brew count since the last recorded descaling
+        # baseline. Exposed as unknown (see the property below)
+        # until a baseline exists: counting from integration setup
+        # would present install time as maintenance history.
+        self._brews_since_descaling_count = 0
         self.last_descaling: float | None = None
         self._brew_baseline: str | None = None
         self._prev_data: NespressoMachineData | None = None
@@ -220,14 +224,28 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
 
     # -- counters, triggers (modelled on Nespresso Smart) -------------
     @property
+    def descaling_baseline_known(self) -> bool:
+        """True once a descaling/reset has actually been recorded."""
+        return self.last_descaling is not None
+
+    @property
+    def brews_since_descaling(self) -> int | None:
+        # Unknown until a baseline is recorded: brews observed since
+        # setup are not brews since the last descaling.
+        if not self.descaling_baseline_known:
+            return None
+        return self._brews_since_descaling_count
+
+    @property
     def days_since_descaling(self) -> int | None:
         if self.last_descaling is None:
             return None
         return max(0, int((time.time() - self.last_descaling) / 86400))
 
     @property
-    def brews_until_descaling(self) -> int:
-        return _brews_until(self.descaling_capsules, self.brews_since_descaling)
+    def brews_until_descaling(self) -> int | None:
+        return _brews_until(self.descaling_capsules,
+                            self.brews_since_descaling)
 
     @property
     def days_until_descaling(self) -> int | None:
@@ -235,7 +253,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
 
     def async_reset_descaling(self) -> None:
         self._ensure_open()
-        self.brews_since_descaling = 0
+        self._brews_since_descaling_count = 0
         self.last_descaling = time.time()
         self._save_counters()
         self.async_update_listeners()
@@ -246,7 +264,13 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         self._store = Store(self.hass, 1, f"{DOMAIN}.{self.entry_id}.counters")
         stored = await self._store.async_load() or {}
         self.brew_total = int(stored.get("brew_total", 0))
-        self.brews_since_descaling = int(stored.get("brews_since_descaling", 0))
+        self._brews_since_descaling_count = int(
+            stored.get("brews_since_descaling", 0))
+        # A stored timestamp is kept as-is. Note: versions before
+        # .17 seeded it at setup when absent, and a seeded value
+        # cannot be told apart from a real recorded descaling, so
+        # existing entries keep their baseline rather than having
+        # user data silently deleted; reset_descaling re-baselines.
         self.last_descaling = stored.get("last_descaling")
         self._brew_baseline = stored.get("machine_state")
         # Encryption memory persists with the counters, like
@@ -259,14 +283,14 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             remember_encryption(self.address)
             self._encryption_saved = True
         self._counters_loaded = True
-        if self.last_descaling is None:
-            self.last_descaling = time.time()
-            self._save_counters()
+        # No last_descaling stays unknown. It is recorded only by
+        # reset_descaling (after an actual descaling), never seeded
+        # from setup/load time.
 
     def _counters_payload(self) -> dict:
         return {
             "brew_total": self.brew_total,
-            "brews_since_descaling": self.brews_since_descaling,
+            "brews_since_descaling": self._brews_since_descaling_count,
             "last_descaling": self.last_descaling,
             "machine_state": self._brew_baseline,
             "needs_encryption": needs_encryption(self.address),
@@ -293,7 +317,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         if state and state not in ("unknown", "asleep", "standby"):
             if counts_as_brew(self._brew_baseline, state):
                 self.brew_total += 1
-                self.brews_since_descaling += 1
+                self._brews_since_descaling_count += 1
                 _LOGGER.debug("Brew counted for %s: total=%s", self.host,
                               self.brew_total)
             if state != self._brew_baseline:
@@ -394,9 +418,14 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             _LOGGER.warning(
                 "Coffee maker %s needs a valid auth token before it "
                 "will report status. Transport is reachable but "
-                "machine status is not readable. Use Reconfigure to "
-                "paste the pairing key from your Nespresso account, "
-                "or factory reset the machine.",
+                "machine status is not readable. Check the pairing "
+                "state in the log: if the Nespresso app paired it "
+                "(temporary/final), use Reconfigure to paste the "
+                "pairing key from your Nespresso account; if "
+                "onboarding has not completed (none/undefined), "
+                "keep it powered on, awake and close to the "
+                "Bluetooth adapter or proxy and let onboarding "
+                "keep trying.",
                 self.address,
             )
         if not data.status_readable:

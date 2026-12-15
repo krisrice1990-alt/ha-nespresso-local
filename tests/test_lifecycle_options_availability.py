@@ -249,11 +249,14 @@ def _entity_module():
     return mod
 
 
-def test_force_brew_button_gates_known_no_brew_model_only():
+def test_force_brew_button_gates_unknown_and_no_brew_models():
     entity = _entity_module()
     entry = _FakeEntry()
-    # Unknown Venus model: brew offered by default (user's Vertuo).
-    assert entity.supports_brewing(entry, _coordinator()) is True
+    # Unknown Venus model: unverified, hidden by default (.17);
+    # explicit force opt-in exposes the experimental control.
+    assert entity.supports_brewing(entry, _coordinator()) is False
+    forced_unknown = _coordinator({"force_brew_button": True})
+    assert entity.supports_brewing(entry, forced_unknown) is True
     # Known Vertuo Next platform code: hidden unless forced.
     coord = _coordinator(name="Vertuo Next CV1")
     entry.data = {**entry.data, "name": "Vertuo Next CV1"}
@@ -265,6 +268,59 @@ def test_force_brew_button_gates_known_no_brew_model_only():
     expert = _coordinator(name="Vertuo Expert CV1")
     entry.data = {**entry.data, "name": "Vertuo Expert CV1"}
     assert entity.supports_brewing(entry, expert) is True
+
+
+def test_descaling_age_unknown_until_reset_records_baseline():
+    storage = sys.modules["homeassistant.helpers.storage"]
+    coord = _coordinator()
+    storage.Store.stored = {}
+    storage.Store.saved = None
+
+    async def run():
+        await coord.async_load_counters()
+        # No seeding from setup/load time, nothing saved as history.
+        assert coord.last_descaling is None
+        assert coord.descaling_baseline_known is False
+        assert coord.days_since_descaling is None
+        assert coord.days_until_descaling is None
+        assert coord.brews_since_descaling is None
+        assert coord.brews_until_descaling is None
+        assert storage.Store.saved is None
+        # Explicit reset records the baseline; counters then compute.
+        coord.async_reset_descaling()
+        assert coord.descaling_baseline_known is True
+        assert coord.days_since_descaling == 0
+        assert coord.days_until_descaling == coord.descaling_days
+        assert coord.brews_since_descaling == 0
+        assert coord.brews_until_descaling == coord.descaling_capsules
+        assert storage.Store.saved["last_descaling"] is not None
+        await coord.async_close()
+
+    _run(run())
+
+
+def test_descaling_stored_baseline_is_kept_not_deleted():
+    # Pre-.17 entries may hold a setup-seeded timestamp that cannot
+    # be distinguished from a real one; it is kept, not silently
+    # deleted, and reset_descaling re-baselines.
+    import time as _time
+    storage = sys.modules["homeassistant.helpers.storage"]
+    coord = _coordinator()
+    seeded = _time.time() - 10 * 86400
+    storage.Store.stored = {
+        "brew_total": 5, "brews_since_descaling": 5,
+        "last_descaling": seeded,
+    }
+    storage.Store.saved = None
+
+    async def run():
+        await coord.async_load_counters()
+        assert coord.last_descaling == seeded
+        assert coord.days_since_descaling == 10
+        assert coord.brews_since_descaling == 5
+        await coord.async_close()
+
+    _run(run())
 
 
 # -- availability / status distinction --------------------------------------

@@ -1109,15 +1109,18 @@ class NespressoBleClient:
                 "again. Sensors stay unknown until then.",
                 self.address, name, err,
             )
-        elif state == 3:  # undefined: recorded a token it cannot use
+        elif state == 3:  # undefined: treated as unpaired, onboard tried
             _LOGGER.warning(
-                "Coffee maker %s recorded an auth token it could not "
-                "make sense of (pairing state undefined) and refuses "
-                "every protected read (%s). No machine has been seen "
-                "to take a new token from this state; factory reset "
-                "it, then add it again leaving the auth token empty "
-                "(or paste the app pairing key). Sensors stay "
-                "unknown until then.",
+                "Coffee maker %s reports pairing state undefined "
+                "and refuses protected reads (%s). That state is "
+                "treated as unpaired, so onboarding with this "
+                "entry's auth token was attempted and did not "
+                "complete. Leave it powered on, awake and within "
+                "about a metre of the Bluetooth adapter or proxy "
+                "while it onboards (the pairing sequence lowers "
+                "the machine's radio power), and let the "
+                "integration keep trying each poll. Sensors stay "
+                "unknown until onboarding completes.",
                 self.address, err,
             )
         elif state == 0:  # none: onboarding never took

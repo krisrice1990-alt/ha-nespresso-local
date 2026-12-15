@@ -158,6 +158,17 @@ class NespressoCounterSensor(NespressoEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        if self.entity_description.key != "brews_since_descaling":
+        if self.entity_description.key not in (
+                "brews_since_descaling", "brews_until_descaling",
+                "days_until_descaling"):
             return None
-        return {"days_since_descaling": self.coordinator.days_since_descaling}
+        # Until a descaling/reset is recorded the baseline is
+        # unknown and these counters stay unknown; the configured
+        # capsule/day thresholds are reminder estimates, not
+        # measured maintenance history.
+        return {
+            "days_since_descaling": self.coordinator.days_since_descaling,
+            "descaling_baseline_known":
+                self.coordinator.descaling_baseline_known,
+            "threshold_is_estimate": True,
+        }

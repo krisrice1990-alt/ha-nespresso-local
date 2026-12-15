@@ -20,10 +20,11 @@ FAMILY_BARISTA = "barista"
 FAMILY_VERTUO_NEXT = "vertuo_next"
 FAMILY_VMINI = "vmini"
 
-# Venus platform codes (same table Nespresso Smart uses). The brew
-# button/settings are offered for an unknown Venus model and for an
-# Expert, but not for models known to acknowledge the brew frame and
-# stay idle unless force_brew_button is on.
+# Venus platform codes (same table Nespresso Smart uses). Only an
+# Expert is known to brew with the brew frame, so brew button/settings
+# are offered by default only there. Models known to acknowledge the
+# frame and stay idle, and unknown Venus platforms, get them only
+# when the user opts in with force_brew_button.
 VERTUO_PLATFORM_NAMES = {
     "CV1": "Vertuo Next",
     "DV1": "Vertuo Next",
