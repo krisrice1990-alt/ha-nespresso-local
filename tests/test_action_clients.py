@@ -25,7 +25,9 @@ class _DataUpdateCoordinator:
         self.name = name
         self.update_interval = update_interval
         self.data = None
+        self.last_update_success = True
         self.refresh_requests = 0
+        self.shutdown_calls = 0
 
     def __class_getitem__(cls, item):
         return cls
@@ -35,6 +37,9 @@ class _DataUpdateCoordinator:
 
     def async_update_listeners(self):
         pass
+
+    async def async_shutdown(self):
+        self.shutdown_calls += 1
 
 
 def _install_ha_stubs():
@@ -49,6 +54,11 @@ def _install_ha_stubs():
     update_coordinator = types.ModuleType(
         "homeassistant.helpers.update_coordinator")
     update_coordinator.DataUpdateCoordinator = _DataUpdateCoordinator
+
+    class _UpdateFailed(Exception):
+        pass
+
+    update_coordinator.UpdateFailed = _UpdateFailed
     components = types.ModuleType("homeassistant.components")
     components.__path__ = []
     bluetooth = types.ModuleType("homeassistant.components.bluetooth")
@@ -73,6 +83,9 @@ def _install_ha_stubs():
 
         def async_delay_save(self, data_fn, delay):
             _Store.saved = data_fn()
+
+        async def async_save(self, data):
+            _Store.saved = data
 
     storage.Store = _Store
     helpers.storage = storage
@@ -113,16 +126,22 @@ class _FakeBleClient:
     instances = []
 
     def __init__(self, address, family, auth_token=None,
-                 device_provider=None, encryption_learned_callback=None):
+                 device_provider=None, send_tx_level=True,
+                 persistent=False, encryption_learned_callback=None):
         self.address = address
         self.family = family
         self.auth_token = auth_token
         self.device_provider = device_provider
+        self.send_tx_level = send_tx_level
+        self.persistent = persistent
+        self.closed = False
         self.encryption_learned_callback = encryption_learned_callback
         _FakeBleClient.instances.append(self)
 
     async def async_status(self):
-        status = ble.BleStatus(host=self.address, reachable=True)
+        status = ble.BleStatus(host=self.address, reachable=True,
+                               transport_reachable=True,
+                               status_readable=True)
         status.machine_state = "ready"
         return status
 
@@ -147,6 +166,9 @@ class _FakeBleClient:
 
     async def async_send_command(self, payload):
         return {"request": payload.hex()}
+
+    async def async_close(self):
+        self.closed = True
 
 
 def _coordinator():

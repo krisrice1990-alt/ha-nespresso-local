@@ -20,6 +20,24 @@ FAMILY_BARISTA = "barista"
 FAMILY_VERTUO_NEXT = "vertuo_next"
 FAMILY_VMINI = "vmini"
 
+# Venus platform codes (same table Nespresso Smart uses). The brew
+# button/settings are offered for an unknown Venus model and for an
+# Expert, but not for models known to acknowledge the brew frame and
+# stay idle unless force_brew_button is on.
+VERTUO_PLATFORM_NAMES = {
+    "CV1": "Vertuo Next",
+    "DV1": "Vertuo Next",
+    "CV3": "Vertuo Next",
+    "DV3": "Vertuo Next",
+    "CV2": "Vertuo Pop",
+    "DV2": "Vertuo Pop",
+    "CV6": "Vertuo Pop+",
+    "DV6": "Vertuo Pop+",
+    "DV5": "Vertuo Lattissima",
+    "CV5": "Vertuo Creatista",
+}
+NO_BREW_PLATFORM_CODES = ("CV1", "DV1", "CV3", "DV3", "CV2", "DV2", "CV5")
+
 # Every machine_state either family can report (event types / enum options).
 ALL_STATE_NAMES = sorted({
     "factory_reset", "heating", "ready", "descaling_ready", "brewing",

@@ -24,6 +24,10 @@ COMMON_TCP_PORTS = (
 class MachineStatus:
     host: str
     reachable: bool = False
+    transport_reachable: bool = False
+    status_readable: bool = False
+    stale: bool = False
+    failure_reason: str | None = None
     open_ports: list[int] = field(default_factory=list)
     # Unknown until a verified local protocol exists. None != healthy.
     # Field names modelled on Nespresso Smart v2026.12.2.
@@ -86,6 +90,10 @@ class NespressoLocalClient:
         return MachineStatus(
             host=self.host,
             reachable=bool(open_ports),
+            transport_reachable=bool(open_ports),
+            # A port probe is not a machine-status read.
+            status_readable=False,
+            failure_reason="lan_unverified" if open_ports else "unavailable",
             open_ports=open_ports,
         )
 

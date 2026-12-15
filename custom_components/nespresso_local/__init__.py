@@ -32,12 +32,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, data=data)
     coordinator = NespressoCoordinator(
         hass, data, options=dict(entry.options), entry_id=entry.entry_id)
-    await coordinator.async_load_counters()
-    await coordinator.async_refresh()  # tolerate asleep/unavailable at startup
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    _register_services(hass)
-    entry.async_on_unload(entry.add_update_listener(_options_updated))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await coordinator.async_load_counters()
+        # Tolerate asleep/unavailable at startup: a failed first
+        # update leaves entities unavailable, not setup failed.
+        await coordinator.async_refresh()
+        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+        _register_services(hass)
+        entry.async_on_unload(entry.add_update_listener(_options_updated))
+        await hass.config_entries.async_forward_entry_setups(
+            entry, PLATFORMS)
+    except BaseException:
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        await coordinator.async_close()
+        raise
     return True
 
 
@@ -78,11 +86,21 @@ def _register_services(hass: HomeAssistant) -> None:
         deadline = _asyncio.get_event_loop().time() + seconds
         while _asyncio.get_event_loop().time() < deadline:
             await coordinator.async_request_refresh()
-            data = coordinator.data
+            data = coordinator.last_status_data or coordinator.data
             seen.append(data.machine_state if data else None)
             await _asyncio.sleep(min(5, max(0, deadline
                                            - _asyncio.get_event_loop().time())))
-        return {"states": seen}
+        last = coordinator.last_status_data
+        return {
+            "states": seen,
+            "transport_reachable": bool(last and last.transport_reachable),
+            "status_readable": bool(last and last.status_readable),
+            "auth_required": bool(last and last.auth_required),
+            "encryption_required": bool(
+                last and last.encryption_required),
+            "stale": bool(last and last.stale),
+            "failure_reason": last.failure_reason if last else None,
+        }
 
     async def _reset(call: ServiceCall):
         _coordinator(call).async_reset_descaling()
@@ -153,9 +171,10 @@ def _register_services(hass: HomeAssistant) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(
+        entry, PLATFORMS)
     if unloaded:
-        coordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
+        coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         if coordinator is not None:
             await coordinator.async_close()
     return unloaded

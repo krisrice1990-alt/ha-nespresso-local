@@ -12,7 +12,14 @@ from dataclasses import dataclass, field
 @dataclass(slots=True)
 class NespressoMachineData:
     host: str
+    # reachable is transport only (a BLE link connected, or a LAN port
+    # answered). It is not evidence that authenticated machine status
+    # was read; status_readable is that evidence.
     reachable: bool = False
+    transport_reachable: bool = False
+    status_readable: bool = False
+    stale: bool = False
+    failure_reason: str | None = None
     open_ports: list[int] = field(default_factory=list)
     machine_state: str | None = None
     error_present: bool | None = None
@@ -33,6 +40,7 @@ class NespressoMachineData:
     caps_counter: int | None = None
     wifi_ip: str | None = None
     auth_required: bool = False
+    encryption_required: bool = False
     error_list_code: int | None = None
     profile_version: str | None = None
     bootloader_version: str | None = None

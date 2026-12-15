@@ -110,8 +110,17 @@ class NespressoSensor(NespressoEntity, SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
 
     @property
+    def available(self) -> bool:
+        if self.entity_description.key == "open_ports":
+            return self.coordinator.last_status_data is not None
+        return super().available
+
+    @property
     def native_value(self):
-        data = self.coordinator.data
+        if self.entity_description.key == "open_ports":
+            data = self.coordinator.last_status_data
+        else:
+            data = self.coordinator.data
         if data is None:
             return None
         if self.entity_description.key == "open_ports":

@@ -47,7 +47,8 @@ it empty on a never-paired machine — the generated token is stored in
 the config entry and written to the machine on first connect
 (TX-level request, CMID, poll onboard state, the app's sequence).
 A machine paired to a different token keeps that token and refuses
-reads: entities stay unknown, `auth_required` is set, and the log
+reads: machine entities go unavailable, the diagnostic Auth required /
+Encryption required / Status readable binary sensors show why, and the log
 explains. Use **Reconfigure** on the entry to paste the pairing key
 later; a machine the integration paired with a token of its own
 accepts no other until it is factory reset. Token values are never
@@ -81,7 +82,7 @@ testing; a Bluetooth proxy near the machine keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.14)
+## Entities, events, options, services (v2026.12.2-local.15)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -93,7 +94,19 @@ descaling), a brewing-duration timer sensor, a state-change event
 entity, device triggers (brewing started/finished, error, ready,
 standby, descaling needed, water tank empty), and an options flow
 (scan interval, persistent connection, send TX level, descaling
-capsule/day thresholds, force brew button). Services (all admin-only, like Nespresso Smart): `watch`,
+capsule/day thresholds, force brew button). The options are wired:
+persistent connection reuses one coordinator-owned Bluetooth client/link
+until unload (non-persistent disconnects after each poll/action), send
+TX level reaches onboarding, and force brew button follows Nespresso
+Smart — known Vertuo Next/Pop/Creatista platform codes get no brew
+controls unless forced, an unknown Venus model and an Expert still do.
+Transport Reachable is diagnostic only: if authenticated machine status
+cannot be read (auth, encryption, unavailable, or the LAN port probe),
+the coordinator update fails and machine entities are unavailable rather
+than Reachable-on with everything Unknown; local counters and brew
+type/temperature selections stay available. Unload/reload/options
+changes cancel in-flight Bluetooth work, disconnect, and flush counters.
+Services (all admin-only, like Nespresso Smart): `watch`,
 `reset_descaling`, `scan_wifi` (networks the machine can see),
 `configure_wifi`, and `send_command`.
 
@@ -141,4 +154,4 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Smart Local", version
-`2026.12.2-local.14`.
+`2026.12.2-local.15`.

@@ -164,6 +164,15 @@
       "reachable": {
         "name": "Reachable"
       },
+      "status_readable": {
+        "name": "Status readable"
+      },
+      "auth_required": {
+        "name": "Auth required"
+      },
+      "encryption_required": {
+        "name": "Encryption required"
+      },
       "error_present": {
         "name": "Error"
       },

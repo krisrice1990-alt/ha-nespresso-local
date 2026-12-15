@@ -5,8 +5,58 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    FAMILY_VERTUO_NEXT,
+    NO_BREW_PLATFORM_CODES,
+    VERTUO_PLATFORM_NAMES,
+)
 from .coordinator import NespressoCoordinator
+
+
+def platform_code(entry: ConfigEntry,
+                  coordinator: NespressoCoordinator) -> str | None:
+    """Venus platform code from name/serial/market, if any carries one."""
+    if coordinator.family != FAMILY_VERTUO_NEXT:
+        return None
+    data = coordinator.last_successful_data or coordinator.data
+    for text in (
+        entry.data.get("name") or "",
+        getattr(coordinator, "machine_name", "") or "",
+        entry.title or "",
+        (data.serial_number if data else None) or "",
+        (data.iot_market_name if data else None) or "",
+    ):
+        upper = text.upper()
+        for code in VERTUO_PLATFORM_NAMES:
+            if code in upper:
+                return code
+    return None
+
+
+def is_expert(entry: ConfigEntry,
+              coordinator: NespressoCoordinator) -> bool:
+    name = " ".join((
+        entry.data.get("name") or "",
+        getattr(coordinator, "machine_name", "") or "",
+    )).lower()
+    return "expert" in name
+
+
+def supports_brewing(entry: ConfigEntry,
+                     coordinator: NespressoCoordinator) -> bool:
+    """Whether to offer brew button/settings, as Nespresso Smart does.
+
+    Known Vertuo Next/Pop/Creatista platform codes acknowledge the
+    brew frame and stay idle, so they get no brew controls unless
+    force_brew_button is on. An unknown Venus model still gets them
+    (that is how a new model gets tested), and an Expert always does.
+    """
+    if coordinator.family != FAMILY_VERTUO_NEXT or not coordinator.address:
+        return False
+    if is_expert(entry, coordinator) or coordinator.force_brew_button:
+        return True
+    return platform_code(entry, coordinator) not in NO_BREW_PLATFORM_CODES
 
 
 class NespressoEntity(CoordinatorEntity[NespressoCoordinator]):

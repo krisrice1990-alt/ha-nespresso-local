@@ -28,7 +28,7 @@ from .ble_client import (
     BleUnavailable,
 )
 from .const import DOMAIN
-from .entity import NespressoEntity
+from .entity import NespressoEntity, supports_brewing
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SelectEntity] = []
-    if coordinator.address and coordinator.family == FAMILY_VERTUO_NEXT:
+    if supports_brewing(entry, coordinator):
         entities += [
             NespressoBrewTypeSelect(coordinator, entry),
             NespressoBrewTemperatureSelect(coordinator, entry),
@@ -62,6 +62,11 @@ class NespressoBrewTypeSelect(NespressoEntity, SelectEntity):
         self._attr_unique_id = f"{entry.entry_id}_brew_type"
         self._attr_current_option = coordinator.brew_type
 
+    @property
+    def available(self) -> bool:
+        """Local selection; valid even when machine status is not."""
+        return True
+
     async def async_select_option(self, option: str) -> None:
         self.coordinator.brew_type = option
         self._attr_current_option = option
@@ -78,6 +83,11 @@ class NespressoBrewTemperatureSelect(NespressoEntity, SelectEntity):
         super().__init__(coordinator, entry)
         self._attr_unique_id = f"{entry.entry_id}_brew_temperature"
         self._attr_current_option = coordinator.brew_temperature
+
+    @property
+    def available(self) -> bool:
+        """Local selection; valid even when machine status is not."""
+        return True
 
     async def async_select_option(self, option: str) -> None:
         self.coordinator.brew_temperature = option

@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .ble_client import FAMILY_VERTUO_NEXT, FAMILY_VMINI, BleAuthError, BleUnavailable
 from .const import DOMAIN
-from .entity import NespressoEntity
+from .entity import NespressoEntity, supports_brewing
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[ButtonEntity] = []
-    if coordinator.family == FAMILY_VERTUO_NEXT and coordinator.address:
+    if supports_brewing(entry, coordinator):
         entities.append(NespressoBrewButton(coordinator, entry))
     if coordinator.family == FAMILY_VMINI and coordinator.address:
         entities.append(NespressoFotaCheckButton(coordinator, entry))
@@ -71,11 +71,25 @@ class NespressoBrewButton(NespressoEntity, ButtonEntity):
             # Fresh state first: only brew a machine that says it is ready.
             await self.coordinator.async_request_refresh()
             data = self.coordinator.data
+            last = self.coordinator.last_status_data
             state = data.machine_state if data else None
-            if not data or not data.reachable:
+            if last is not None and not last.status_readable:
+                if last.encryption_required:
+                    raise HomeAssistantError(
+                        "Coffee maker is reachable over Bluetooth but "
+                        "its status is not readable because the link "
+                        "is not encrypted. Pair it / enable proxy "
+                        "active mode, then try again.")
+                if last.auth_required:
+                    raise HomeAssistantError(
+                        "Coffee maker is reachable over Bluetooth but "
+                        "refuses status reads: auth token/pairing key "
+                        "needed. Reconfigure the entry, then try again.")
+            if not data or not data.status_readable:
                 raise HomeAssistantError(
-                    "Coffee maker is not reachable over Bluetooth. "
-                    "Wake it and keep it in range, then try again."
+                    "Coffee maker status is not readable over "
+                    "Bluetooth. Wake it and keep it in range, then "
+                    "try again."
                 )
             if state != "ready":
                 raise HomeAssistantError(

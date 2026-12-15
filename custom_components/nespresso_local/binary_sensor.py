@@ -36,9 +36,23 @@ def _d(key, name, families=ALL, **kw):
 
 PROBLEM = BinarySensorDeviceClass.PROBLEM
 RUNNING = BinarySensorDeviceClass.RUNNING
+DIAGNOSTIC_KEYS = frozenset({
+    "reachable", "status_readable", "auth_required",
+    "encryption_required",
+})
 BINARY_SENSOR_DESCRIPTIONS = (
     _d("reachable", "Reachable", ALL,
-       device_class=BinarySensorDeviceClass.CONNECTIVITY),
+       device_class=BinarySensorDeviceClass.CONNECTIVITY,
+       entity_category=EntityCategory.DIAGNOSTIC,
+       attr="transport_reachable"),
+    _d("status_readable", "Status readable", ALL,
+       device_class=BinarySensorDeviceClass.CONNECTIVITY,
+       entity_category=EntityCategory.DIAGNOSTIC),
+    _d("auth_required", "Auth required", ALL, device_class=PROBLEM,
+       entity_category=EntityCategory.DIAGNOSTIC),
+    _d("encryption_required", "Encryption required", ALL,
+       device_class=PROBLEM,
+       entity_category=EntityCategory.DIAGNOSTIC),
     _d("error_present", "Error", ALL, device_class=PROBLEM),
     _d("water_tank_empty", "Water tank empty", V, device_class=PROBLEM,
        icon="mdi:cup-water"),
@@ -78,8 +92,21 @@ class NespressoBinarySensor(NespressoEntity, BinarySensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
 
     @property
+    def available(self) -> bool:
+        # Transport/auth/encryption diagnostics describe the latest
+        # attempt, so they stay visible exactly when machine-status
+        # entities go unavailable. Other binary sensors follow the
+        # coordinator update success like the reference.
+        if self.entity_description.key in DIAGNOSTIC_KEYS:
+            return self.coordinator.last_status_data is not None
+        return super().available
+
+    @property
     def is_on(self) -> bool | None:
-        data = self.coordinator.data
+        if self.entity_description.key in DIAGNOSTIC_KEYS:
+            data = self.coordinator.last_status_data
+        else:
+            data = self.coordinator.data
         if data is None:
             return None
         attr = self.entity_description.attr or self.entity_description.key

@@ -1270,7 +1270,10 @@ class NespressoBleClient:
 
     async def _read_all(self) -> BleStatus:
         chars = CHARS[self.family]
-        status = BleStatus(host=self.address, reachable=True)
+        # Transport connected. status_readable stays False until a
+        # protected machine-status read actually parses below.
+        status = BleStatus(host=self.address, reachable=True,
+                           transport_reachable=True)
         try:
             auth_ok = await self._authenticate()
         except Exception as err:  # noqa: BLE001
@@ -1283,6 +1286,7 @@ class NespressoBleClient:
         if self._encryption_blocked:
             status.auth_required = True
             status.encryption_required = True
+            status.failure_reason = "encryption_required"
             return status
 
         if self.family == FAMILY_VMINI:
@@ -1290,6 +1294,13 @@ class NespressoBleClient:
             if status.machine_state is None:
                 status.auth_required = True
                 status.encryption_required = self._encryption_blocked
+                status.failure_reason = (
+                    "encryption_required" if status.encryption_required
+                    else "auth_required")
+            else:
+                status.status_readable = True
+                status.auth_required = False
+                status.encryption_required = False
             return status
 
         # Try the status read even when auth reported failure, like
@@ -1301,6 +1312,7 @@ class NespressoBleClient:
         except BleEncryptionError:
             status.auth_required = True
             status.encryption_required = True
+            status.failure_reason = "encryption_required"
             return status
         except Exception as err:  # noqa: BLE001
             if auth_ok:
@@ -1315,6 +1327,10 @@ class NespressoBleClient:
                     self.address, err,
                 )
             status.auth_required = True
+            status.encryption_required = self._encryption_blocked
+            status.failure_reason = (
+                "encryption_required" if status.encryption_required
+                else "auth_required")
             return status
         parser = (
             parse_vertuo_status
@@ -1329,7 +1345,12 @@ class NespressoBleClient:
                 "fields stay unknown this poll.",
                 self.address, err, bytes(raw_status).hex(),
             )
+            status.failure_reason = "parse_error"
             return status
+        status.status_readable = True
+        status.auth_required = False
+        status.encryption_required = False
+        status.failure_reason = None
 
         info = await self._read_optional(chars["info"])
         if info:

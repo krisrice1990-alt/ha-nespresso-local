@@ -1,20 +1,27 @@
 """Coordinator modelled on Nespresso Smart v2026.12.2.
 
-Bluetooth is the transport, like Nespresso Smart: one BLE session per
-poll, plus one per explicit brew/settings action. Entries created by
-LAN/manual setup keep the LAN probe.
-Unknown stays unknown: a sleeping or out-of-range machine reports
-reachable=False with status fields None, never fake-healthy.
+Bluetooth is the transport, like Nespresso Smart. The coordinator owns
+the BLE client: persistent mode reuses one client/link across polls and
+explicit actions, non-persistent mode uses a fresh client per session
+and disconnects it. Entries created by LAN/manual setup keep the LAN
+probe, which is transport evidence only, never machine status.
+Unknown stays unknown: transport reachable is kept distinct from an
+authenticated, readable machine status, and a failed status read marks
+the coordinator update failed instead of presenting as success.
 """
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
 import logging
 import time
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 
 from .ble_client import (
     BleUnavailable,
@@ -31,6 +38,7 @@ from .const import (
     CONF_FAMILY,
     CONF_FORCE_BREW_BUTTON,
     CONF_HOST,
+    CONF_NAME,
     CONF_PERSISTENT_CONNECTION,
     CONF_SCAN_INTERVAL,
     CONF_SEND_TX_LEVEL,
@@ -57,6 +65,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         self.address = entry_data.get(CONF_ADDRESS)
         self.family = entry_data.get(CONF_FAMILY)
         self.host = entry_data.get(CONF_HOST) or self.address or ""
+        self.machine_name = entry_data.get(CONF_NAME) or ""
         self.entry_id = entry_id
         self.persistent = bool(options.get(CONF_PERSISTENT_CONNECTION, False))
         self.send_tx_level = bool(options.get(CONF_SEND_TX_LEVEL, True))
@@ -80,8 +89,20 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         self.last_descaling: float | None = None
         self._brew_baseline: str | None = None
         self._prev_data: NespressoMachineData | None = None
+        # Latest attempt (including failures, for diagnostics and the
+        # transport/auth/encryption diagnostic sensors) vs latest
+        # readable status (self.data, kept by HA across a failed
+        # update and marked stale via last_update_success=False).
+        self.last_status_data: NespressoMachineData | None = None
+        self.last_successful_data: NespressoMachineData | None = None
         self._store = None
+        self._counters_loaded = False
         self._ble_client: NespressoBleClient | None = None
+        self._active_clients: set = set()
+        self._operation_tasks: set[asyncio.Task] = set()
+        self._closed = False
+        self._close_lock = asyncio.Lock()
+        self._shutdown_done = False
         self._auth_token = entry_data.get(CONF_AUTH_TOKEN)
         self._warned_auth = False
         self._warned_encryption = False
@@ -102,13 +123,98 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             self.hass, self.address, connectable=True
         )
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise BleUnavailable("The entry has been unloaded")
+
+    async def _tracked(self, awaitable):
+        """Run one poll/action as tracked in-flight work for close()."""
+        task = asyncio.current_task()
+        if task is not None:
+            self._operation_tasks.add(task)
+        try:
+            return await awaitable
+        finally:
+            if task is not None:
+                self._operation_tasks.discard(task)
+
+    async def async_close(self) -> None:
+        """Unload cleanly: stop work, flush counters, drop the link.
+
+        Idempotent and safe to call from unload/reload/options-change
+        and after a failed setup. In-flight polls/actions are
+        cancelled and awaited so nothing talks to the machine, counts
+        a brew, or saves counters from a dead entry; the owned
+        persistent client (and any active session client) is
+        disconnected; counters/encryption memory are flushed now
+        instead of relying on the delayed save a reload would race.
+        """
+        async with self._close_lock:
+            if self._closed and self._ble_client is None \
+                    and not self._active_clients:
+                return
+            self._closed = True
+            current = asyncio.current_task()
+            pending = [t for t in self._operation_tasks
+                       if t is not current and not t.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            if not self._shutdown_done:
+                self._shutdown_done = True
+                shutdown = getattr(super(), "async_shutdown", None)
+                if shutdown is not None:
+                    try:
+                        await shutdown()
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.debug("Coordinator shutdown failed",
+                                      exc_info=True)
+            if self._store is not None and self._counters_loaded:
+                try:
+                    await self._store.async_save(self._counters_payload())
+                except Exception:  # noqa: BLE001
+                    _LOGGER.debug("Counter flush on close failed",
+                                  exc_info=True)
+            clients = list(self._active_clients)
+            if self._ble_client is not None \
+                    and self._ble_client not in clients:
+                clients.append(self._ble_client)
+            self._ble_client = None
+            self._active_clients.clear()
+            for client in clients:
+                try:
+                    await client.async_close()
+                except Exception:  # noqa: BLE001
+                    _LOGGER.debug("BLE client close failed", exc_info=True)
+
+    # HA's DataUpdateCoordinator shutdown hook is the same lifecycle.
+    async def async_shutdown(self) -> None:
+        await self.async_close()
+
     async def _async_update_data(self) -> NespressoMachineData:
+        return await self._tracked(self._async_update_data_inner())
+
+    async def _async_update_data_inner(self) -> NespressoMachineData:
+        if self._closed:
+            raise UpdateFailed("The entry has been unloaded")
         if self.address:
-            async with self._ble_lock:
-                data = await self._async_ble_update()
+            data = await self._async_ble_update()
         else:
             status = await NespressoLocalClient(self.host).async_status()
             data = self._to_data(status)
+            data.stale = self.last_successful_data is not None
+            self.last_status_data = data
+            # LAN is a port probe only: transport evidence, never a
+            # readable machine status, so it cannot be a successful
+            # coordinator update.
+            raise UpdateFailed(
+                "LAN probe only: no verified local Wi-Fi machine "
+                "protocol, so machine status is not readable")
         self._note_update(data)
         return data
 
@@ -128,6 +234,7 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         return _days_until(self.descaling_days, self.days_since_descaling)
 
     def async_reset_descaling(self) -> None:
+        self._ensure_open()
         self.brews_since_descaling = 0
         self.last_descaling = time.time()
         self._save_counters()
@@ -151,20 +258,27 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
                 "encryption_address") in (None, self.address):
             remember_encryption(self.address)
             self._encryption_saved = True
+        self._counters_loaded = True
         if self.last_descaling is None:
             self.last_descaling = time.time()
             self._save_counters()
 
+    def _counters_payload(self) -> dict:
+        return {
+            "brew_total": self.brew_total,
+            "brews_since_descaling": self.brews_since_descaling,
+            "last_descaling": self.last_descaling,
+            "machine_state": self._brew_baseline,
+            "needs_encryption": needs_encryption(self.address),
+            "encryption_address": self.address,
+        }
+
     def _save_counters(self) -> None:
-        if self._store is not None:
-            self._store.async_delay_save(lambda: {
-                "brew_total": self.brew_total,
-                "brews_since_descaling": self.brews_since_descaling,
-                "last_descaling": self.last_descaling,
-                "machine_state": self._brew_baseline,
-                "needs_encryption": needs_encryption(self.address),
-                "encryption_address": self.address,
-            }, 15)
+        # Never write defaults over stored counters before load, and
+        # never save from a dead entry (close flushes explicitly).
+        if self._store is not None and self._counters_loaded \
+                and not self._closed:
+            self._store.async_delay_save(self._counters_payload, 15)
 
     def _note_encryption_learned(self) -> None:
         """Persist newly learned encryption need (no secrets)."""
@@ -173,6 +287,8 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             self._save_counters()
 
     def _note_update(self, data: NespressoMachineData) -> None:
+        if self._closed:
+            return
         state = data.machine_state
         if state and state not in ("unknown", "asleep", "standby"):
             if counts_as_brew(self._brew_baseline, state):
@@ -198,10 +314,13 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         return device.id if device else None
 
     async def _async_ble_update(self) -> NespressoMachineData:
-        client = self._client()
+        self._ensure_open()
         try:
-            status = await client.async_status()
+            async with self._ble_session() as client:
+                status = await client.async_status()
         except BleUnavailable as err:
+            if self._closed:
+                raise UpdateFailed("The entry has been unloaded") from err
             # Warning once until it answers again: at debug level an
             # asleep / out-of-range / non-connectable-only machine
             # was indistinguishable from a silent success in the
@@ -211,9 +330,9 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
                 _LOGGER.warning(
                     "Coffee maker %s unavailable over Bluetooth (%s). "
                     "Wake it and keep it in range of a connectable "
-                    "Bluetooth adapter or proxy; sensors stay "
-                    "unknown until it answers. This warning repeats "
-                    "only after it has answered again.",
+                    "Bluetooth adapter or proxy; entities are "
+                    "unavailable until it answers. This warning "
+                    "repeats only after it has answered again.",
                     self.address, err,
                 )
             else:
@@ -221,8 +340,20 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
                     "Coffee maker unavailable over Bluetooth: %s", err
                 )
             self._logged_reporting = False
-            return NespressoMachineData(host=self.host, reachable=False)
+            self.last_status_data = NespressoMachineData(
+                host=self.host, reachable=False,
+                transport_reachable=False, status_readable=False,
+                stale=self.last_successful_data is not None,
+                failure_reason="unavailable")
+            raise UpdateFailed(
+                f"Coffee maker unavailable over Bluetooth: {err}") from err
+        if self._closed:
+            raise UpdateFailed("The entry has been unloaded")
         self._warned_unavailable = False
+        data = self._to_data(status)
+        data.stale = not data.status_readable and \
+            self.last_successful_data is not None
+        self.last_status_data = data
         if getattr(status, "encryption_required", False):
             if not self._warned_encryption:
                 self._warned_encryption = True
@@ -232,41 +363,60 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
                     "ESPHome proxy set 'active: true' under "
                     "bluetooth_proxy; on a local adapter pair the "
                     "machine once with bluetoothctl on the Home "
-                    "Assistant host. This is not a pairing-key/token "
-                    "problem until the link is encrypted.",
+                    "Assistant host. Transport is reachable but "
+                    "machine status is not readable; this is not a "
+                    "pairing-key/token problem until the link is "
+                    "encrypted.",
                     self.address,
                 )
         elif status.auth_required and not self._warned_auth:
             self._warned_auth = True
             _LOGGER.warning(
-                "Coffee maker %s needs a valid auth token before it will "
-                "report status. Use Reconfigure to paste the pairing key from "
-                "your Nespresso account, or factory reset the machine.",
+                "Coffee maker %s needs a valid auth token before it "
+                "will report status. Transport is reachable but "
+                "machine status is not readable. Use Reconfigure to "
+                "paste the pairing key from your Nespresso account, "
+                "or factory reset the machine.",
                 self.address,
             )
-        if status.machine_state and not status.auth_required:
-            self._warned_auth = False
-            self._warned_encryption = False
-            if not self._logged_reporting:
-                self._logged_reporting = True
-                _LOGGER.info(
-                    "Coffee maker %s is reporting: state=%s "
-                    "firmware=%s wifi=%s",
-                    self.address, status.machine_state,
-                    status.firmware_version, status.wifi_status,
-                )
-        elif status.auth_required:
+        if not data.status_readable:
             self._logged_reporting = False
-        data = self._to_data(status)
+            reason = data.failure_reason or (
+                "encryption_required" if data.encryption_required
+                else "auth_required" if data.auth_required
+                else "status_unreadable")
+            data.failure_reason = reason
+            raise UpdateFailed(
+                "Coffee maker transport reachable but machine status "
+                f"not readable ({reason})")
+        self._warned_auth = False
+        self._warned_encryption = False
+        if not self._logged_reporting:
+            self._logged_reporting = True
+            _LOGGER.info(
+                "Coffee maker %s is reporting: state=%s "
+                "firmware=%s wifi=%s",
+                self.address, status.machine_state,
+                status.firmware_version, status.wifi_status,
+            )
         if status.wifi_ip:
             lan = await NespressoLocalClient(status.wifi_ip).async_status()
             data.open_ports = lan.open_ports
+        data.stale = False
+        data.failure_reason = None
+        self.last_status_data = data
+        self.last_successful_data = data
         return data
 
     def _to_data(self, status) -> NespressoMachineData:
         return NespressoMachineData(
             host=self.host,
             reachable=status.reachable,
+            transport_reachable=getattr(
+                status, "transport_reachable", status.reachable),
+            status_readable=getattr(status, "status_readable", False),
+            stale=getattr(status, "stale", False),
+            failure_reason=getattr(status, "failure_reason", None),
             open_ports=status.open_ports,
             machine_state=status.machine_state,
             error_present=status.error_present,
@@ -287,6 +437,8 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             caps_counter=getattr(status, "caps_counter", None),
             wifi_ip=getattr(status, "wifi_ip", None),
             auth_required=getattr(status, "auth_required", False),
+            encryption_required=getattr(
+                status, "encryption_required", False),
             error_list_code=getattr(status, "error_list_code", None),
             profile_version=getattr(status, "profile_version", None),
             bootloader_version=getattr(status, "bootloader_version", None),
@@ -304,66 +456,113 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         )
 
 
-    # -- BLE client factory (polling and explicit actions) -------------
+    # -- BLE client ownership (polling and explicit actions) ----------
     def _client(self) -> NespressoBleClient:
-        """Build a BLE client the same way for polls and actions.
+        """Return the coordinator-owned BLE client for a session.
 
         Polling, brew, settings (number/select/button) and services
-        must all go through here so every session gets the Home
-        Assistant Bluetooth device provider; without it
-        NespressoBleClient._connect() can only raise
-        "not seen by Bluetooth".
+        all go through here so every session gets the Home Assistant
+        Bluetooth device provider and the persistent/send-TX options.
+        Persistent mode reuses one client (and its link) until close;
+        non-persistent mode builds a fresh client per session and the
+        session wrapper disconnects it.
         """
+        self._ensure_open()
         if not self.address:
             raise BleUnavailable("no Bluetooth address for this entry")
-        return NespressoBleClient(
+        if self.persistent and self._ble_client is not None:
+            return self._ble_client
+        client = NespressoBleClient(
             self.address, self.family,
             auth_token=self._auth_token, device_provider=self._ble_device,
+            send_tx_level=self.send_tx_level,
+            persistent=self.persistent,
             encryption_learned_callback=self._note_encryption_learned,
         )
+        if self.persistent:
+            self._ble_client = client
+        return client
+
+    @asynccontextmanager
+    async def _ble_session(self):
+        """One BLE session under the lock, with owned-client cleanup."""
+        self._ensure_open()
+        async with self._ble_lock:
+            self._ensure_open()
+            client = self._client()
+            self._active_clients.add(client)
+            try:
+                yield client
+            finally:
+                self._active_clients.discard(client)
+                if not self.persistent:
+                    try:
+                        await client.async_close()
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.debug("BLE session close failed",
+                                      exc_info=True)
+
+    async def _refresh_after_action(self) -> None:
+        if not self._closed:
+            await self.async_request_refresh()
 
     # -- explicit user actions (button/select/number/service only) ------
 
     async def async_brew(self):
         """Brew with the selected type/temperature. Button press only."""
-        async with self._ble_lock:
-            result = await self._client().async_brew(
-                self.brew_type, self.brew_temperature)
-        await self.async_request_refresh()
+        async def run():
+            async with self._ble_session() as client:
+                return await client.async_brew(
+                    self.brew_type, self.brew_temperature)
+        result = await self._tracked(run())
+        await self._refresh_after_action()
         return result
 
     async def async_set_water_hardness(self, level: int):
-        async with self._ble_lock:
-            readback = await self._client().async_set_water_hardness(level)
-        await self.async_request_refresh()
+        async def run():
+            async with self._ble_session() as client:
+                return await client.async_set_water_hardness(level)
+        readback = await self._tracked(run())
+        await self._refresh_after_action()
         return readback
 
     async def async_set_caps_counter(self, value: int):
-        async with self._ble_lock:
-            readback = await self._client().async_set_caps_counter(value)
-        await self.async_request_refresh()
+        async def run():
+            async with self._ble_session() as client:
+                return await client.async_set_caps_counter(value)
+        readback = await self._tracked(run())
+        await self._refresh_after_action()
         return readback
 
     async def async_write_raw(self, char_key: str, data: bytes) -> None:
-        async with self._ble_lock:
-            await self._client().async_write_raw(char_key, data)
-        await self.async_request_refresh()
+        async def run():
+            async with self._ble_session() as client:
+                await client.async_write_raw(char_key, data)
+        await self._tracked(run())
+        await self._refresh_after_action()
 
     async def async_scan_wifi(self):
-        async with self._ble_lock:
-            return await self._client().async_scan_wifi()
+        async def run():
+            async with self._ble_session() as client:
+                return await client.async_scan_wifi()
+        return await self._tracked(run())
 
     async def async_configure_wifi(self, market, ssid, password,
                                    security_type, connection_index=255):
-        async with self._ble_lock:
-            result = await self._client().async_configure_wifi(
-                market, ssid, password, security_type, connection_index)
-        await self.async_request_refresh()
+        async def run():
+            async with self._ble_session() as client:
+                return await client.async_configure_wifi(
+                    market, ssid, password, security_type,
+                    connection_index)
+        result = await self._tracked(run())
+        await self._refresh_after_action()
         return result
 
     async def async_send_command(self, payload: bytes):
-        async with self._ble_lock:
-            record = await self._client().async_send_command(payload)
+        async def run():
+            async with self._ble_session() as client:
+                return await client.async_send_command(payload)
+        record = await self._tracked(run())
         self.last_command = record
-        await self.async_request_refresh()
+        await self._refresh_after_action()
         return record
