@@ -1,6 +1,6 @@
 # Nespresso Smart Local — Home Assistant prototype
 
-Built 2026-12-14 following the For Uncle handoff. **Prototype, live verification pending.**
+**Prototype, live verification pending.**
 
 ## What it does now
 - Connects over **Bluetooth the way Nespresso Smart does**: discovery by
@@ -16,8 +16,7 @@ Built 2026-12-14 following the For Uncle handoff. **Prototype, live verification
   and open ports only — no verified LAN protocol exists).
 - Handles unavailable-at-startup, sleep/reconnect, reload/unload.
   Unknown stays unknown, never fake-healthy.
-- **Brew + settings, the Nespresso Smart way** (owner request
-  2026-12-14): Brew button with brew-type (ristretto/espresso/lungo/
+- **Brew + settings, the Nespresso Smart way**: Brew button with brew-type (ristretto/espresso/lungo/
   hot water/americano) and temperature (low/medium/high) selects on
   Venus/Vertuo Next; water-hardness (0-4) and capsule-counter numbers
   written with readback confirmation; Barista recipe/language selects;
@@ -65,11 +64,11 @@ Home Assistant log for `nespresso`: onboarding, the pairing state
 and the first successful report are all logged at warning/info
 level (.10).
 
-## Bluetooth and the door lock
-The original handoff wanted local Wi-Fi so Home Assistant's Bluetooth
-adapter stays free for the front door lock. Bluetooth polling uses that
-adapter (or a proxy) briefly every 60 seconds. Watch lock latency while
-testing; a Bluetooth proxy near the machine keeps the main adapter free.
+## Bluetooth adapter use
+Bluetooth polling uses Home Assistant's Bluetooth adapter (or a proxy)
+briefly every 60 seconds. If other Bluetooth devices share that adapter,
+watch their latency while testing; a Bluetooth proxy near the machine
+keeps the main adapter free.
 
 ## Capability table
 | Capability | Status | Evidence |
@@ -127,7 +126,7 @@ understand.
    if the machine was never paired (a token is generated for you);
    paste the 32 character pairing key if the app already paired it.
 5. Check the entities: machine state, water, firmware, Wi-Fi status.
-   Send back what they show, or the log lines if auth is refused.
+   If auth is refused, check the log lines for the reason.
 6. Brew test: cup under spout, fresh capsule, lever closed, machine
    `ready`. Pick brew type/temperature, press **Brew** once. Report
    whether it brewed, refused (exact message), or did nothing.
@@ -145,8 +144,7 @@ Home Assistant 2026.11+ renamed the community store to the **Marketplace**
 4. Add the integration as in Next test above. No IP entry needed.
 
 ## Modelled on Nespresso Smart v2026.12.2
-Per owner instruction ("look how Nespresso Smart connects to the coffee
-maker and do that way"), this build follows
+This build follows
 renaudallard/homeassistant_nespresso_smart v2026.12.2 as the
 instruction/template: same integration structure (coordinator, entity
 base, models, diagnostics, sensor/binary_sensor descriptions with the

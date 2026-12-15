@@ -5,7 +5,7 @@ startup. There is no documented stop/cancel command, so none is offered.
 Honest limit (ble-protocol.md): the brew frame is the Expert capture
 Nespresso Smart sends; only an Expert is known to brew with it, and a
 Vertuo Next on fw 17.3 acknowledged it and stayed idle. The button is
-here at the owner's request so it can be tried on the real machine; the
+offered so it can be tried on a real machine; the
 machine's answer (or silence) is logged and shown, never faked.
 """
 from __future__ import annotations

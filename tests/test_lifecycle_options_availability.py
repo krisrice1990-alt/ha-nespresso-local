@@ -1,4 +1,4 @@
-"""Regression tests for the uncle-audit repair order (.15).
+"""Regression tests for lifecycle, options and availability (.15).
 
 Lifecycle close/unload, persistent/send-TX/force-brew options, and
 transport-vs-readable-status availability. Simulated HA objects only;

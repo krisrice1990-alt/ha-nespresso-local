@@ -356,8 +356,8 @@ def parse_asset_versions(text: str | None) -> dict[str, str]:
 # sends on Venus machines. Honest limit from ble-protocol.md: only an
 # Expert is known to brew with this frame; a Vertuo Next/Creatista on
 # fw 17.3 acknowledged it and stayed idle, and the Vertuo app has no BLE
-# brew command at all. The button is offered so the owner can try it on
-# the real machine; a refusal/no-answer is reported, never faked.
+# brew command at all. The button is offered so it can be tried on a
+# real machine; a refusal/no-answer is reported, never faked.
 BREW_TYPES = {"ristretto": 0, "espresso": 1, "lungo": 2,
               "hot_water": 4, "americano": 5}
 BREW_TEMPERATURES = {"low": 1, "medium": 0, "high": 2}
