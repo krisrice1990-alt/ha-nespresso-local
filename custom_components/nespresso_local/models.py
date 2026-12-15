@@ -41,6 +41,9 @@ class NespressoMachineData:
     wifi_ip: str | None = None
     auth_required: bool = False
     encryption_required: bool = False
+    # Inferred from timeout/blank refusal, not proved by ATT 5/15
+    # or a failed pairing attempt; diagnostics say "possible".
+    encryption_inferred: bool = False
     error_list_code: int | None = None
     profile_version: str | None = None
     bootloader_version: str | None = None

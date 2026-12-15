@@ -7,6 +7,7 @@ refused, and every poll repeats it. Simulated only — not live
 machine verification. Fake addresses only.
 """
 import asyncio
+import logging
 import importlib.util
 import sys
 import types
@@ -43,12 +44,13 @@ class _FakeGatt:
 
     def __init__(self, backend_id="partial", plain_mode="timeout",
                  pair_fails=False, discovery_error_once=False,
-                 discovery_recovers=True):
+                 discovery_recovers=True, att_code=15):
         self.backend_id = backend_id
         self.plain_mode = plain_mode  # timeout | blank | att | none
         self.pair_fails = pair_fails
         self.discovery_error_once = discovery_error_once
         self.discovery_recovers = discovery_recovers
+        self.att_code = att_code
         self.is_connected = True
         self.encrypted = plain_mode == "none"
         self.pair_calls = 0
@@ -64,7 +66,7 @@ class _FakeGatt:
             raise Exception("")
         if self.plain_mode == "att":
             cause = Exception("proxy")
-            cause.error = type("E", (), {"error": 15})()
+            cause.error = type("E", (), {"error": self.att_code})()
             err = Exception("insufficient encryption")
             err.__cause__ = cause
             raise err
@@ -267,3 +269,117 @@ def test_encryption_memory_forget_clears_backoff():
     ble.forget_encryption(address)
     assert ble.needs_encryption(address) is False
     assert address not in ble._PAIR_FAILURES
+
+
+def test_local_adapter_reactive_signals_never_pair_proxy_does():
+    # Upstream finding 1: reactive ATT 5/15 must keep the local
+    # BlueZ guard. Timeout/blank on local likewise never pair();
+    # the same signals through a proxy do pair.
+    for mode, code in (("att", 5), ("att", 15),
+                       ("timeout", 15), ("blank", 15)):
+        address = _address()
+        fake = _FakeGatt(backend_id="bluez_dbus", plain_mode=mode,
+                         att_code=code)
+        client = _client(address, fake)
+        try:
+            try:
+                asyncio.run(client._read(
+                    CHARS["onboard"], signal_encryption=True))
+                raise AssertionError("expected refusal")
+            except Exception:
+                pass
+            assert fake.pair_calls == 0, (mode, code)
+        finally:
+            ble.forget_encryption(address)
+    for mode, code in (("att", 5), ("att", 15),
+                       ("timeout", 15), ("blank", 15)):
+        address = _address()
+        fake = _FakeGatt(plain_mode=mode, att_code=code)
+        client = _client(address, fake)
+        try:
+            assert asyncio.run(client._read(
+                CHARS["onboard"], signal_encryption=True)) == bytes([2])
+            assert fake.pair_calls == 1, (mode, code)
+        finally:
+            ble.forget_encryption(address)
+
+
+def test_failed_or_backed_off_pairing_prepare_stays_blocked():
+    # Upstream finding 2: attempted/backed-off pairing must never
+    # become ready on a repeated _prepare_link call.
+    address = _address()
+    ble.remember_encryption(address)
+    fake = _FakeGatt(plain_mode="timeout", pair_fails=True)
+    client = _client(address, fake)
+    try:
+        assert asyncio.run(client._prepare_link()) is False
+        assert asyncio.run(client._prepare_link()) is False
+        assert client._encryption_blocked is True
+        assert fake.pair_calls == 1  # once per connection
+        assert fake.encrypted is False
+        # Pairing attempt failed: proved, not merely inferred.
+        assert client._encryption_inferred is False
+
+        # Backed off on a fresh connection: repeated prepare also
+        # stays blocked and does not ask again.
+        fake2 = _FakeGatt(plain_mode="timeout", pair_fails=True)
+        client2 = _client(address, fake2)
+        assert asyncio.run(client2._prepare_link()) is False
+        assert asyncio.run(client2._prepare_link()) is False
+        assert client2._encryption_blocked is True
+        assert fake2.pair_calls == 0
+
+        # Only an actual successful pairing makes it ready.
+        ble.forget_encryption(address)
+        ble.remember_encryption(address)
+        fake3 = _FakeGatt(plain_mode="timeout")
+        client3 = _client(address, fake3)
+        assert asyncio.run(client3._prepare_link()) is True
+        assert asyncio.run(client3._prepare_link()) is True
+        assert fake3.pair_calls == 1
+        assert fake3.encrypted is True
+    finally:
+        ble.forget_encryption(address)
+
+
+def test_timeout_diagnostic_possible_cause_not_fact():
+    # Upstream finding 3 (shared): timeout/blank wording must not
+    # state an unencrypted link as fact.
+    for mode in ("timeout", "blank"):
+        address = _address()
+        fake = _FakeGatt(backend_id="bluez_dbus", plain_mode=mode)
+        records = []
+
+        class _Capture(logging.Handler):
+            def emit(self, record):
+                records.append(record.getMessage())
+
+        handler = _Capture()
+        ble._LOGGER.addHandler(handler)
+        old_level = ble._LOGGER.level
+        ble._LOGGER.setLevel(logging.DEBUG)
+        try:
+            status = asyncio.run(_client(address, fake).async_status())
+        finally:
+            ble._LOGGER.removeHandler(handler)
+            ble._LOGGER.setLevel(old_level)
+            ble.forget_encryption(address)
+        assert status.encryption_required is True
+        assert status.encryption_inferred is True
+        text = "\n".join(records)
+        assert "possible cause" in text
+        assert "dropped" in text and "unresponsive" in text
+        assert "link is not encrypted" not in text
+        assert "timed out, so" not in text
+
+
+def test_att_pairing_failure_is_proved_not_inferred():
+    address = _address()
+    fake = _FakeGatt(plain_mode="att", att_code=15, pair_fails=True)
+    try:
+        status = asyncio.run(_client(address, fake).async_status())
+        assert status.encryption_required is True
+        assert status.encryption_inferred is False
+        assert fake.pair_calls == 1
+    finally:
+        ble.forget_encryption(address)

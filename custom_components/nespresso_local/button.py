@@ -75,6 +75,16 @@ class NespressoBrewButton(NespressoEntity, ButtonEntity):
             state = data.machine_state if data else None
             if last is not None and not last.status_readable:
                 if last.encryption_required:
+                    if getattr(last, "encryption_inferred", False):
+                        raise HomeAssistantError(
+                            "Coffee maker is reachable over "
+                            "Bluetooth but protected reads timed out "
+                            "or were refused; an unencrypted link "
+                            "is a possible cause (a dropped link or "
+                            "unresponsive machine can look the "
+                            "same). Wake it, keep it in range, pair "
+                            "it / enable proxy active mode if "
+                            "needed, then try again.")
                     raise HomeAssistantError(
                         "Coffee maker is reachable over Bluetooth but "
                         "its status is not readable because the link "

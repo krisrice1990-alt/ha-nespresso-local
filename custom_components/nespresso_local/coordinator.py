@@ -357,18 +357,38 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
         if getattr(status, "encryption_required", False):
             if not self._warned_encryption:
                 self._warned_encryption = True
-                _LOGGER.warning(
-                    "Coffee maker %s refuses protected reads because "
-                    "the Bluetooth link is not encrypted. Through an "
-                    "ESPHome proxy set 'active: true' under "
-                    "bluetooth_proxy; on a local adapter pair the "
-                    "machine once with bluetoothctl on the Home "
-                    "Assistant host. Transport is reachable but "
-                    "machine status is not readable; this is not a "
-                    "pairing-key/token problem until the link is "
-                    "encrypted.",
-                    self.address,
-                )
+                if getattr(status, "encryption_inferred", False):
+                    _LOGGER.warning(
+                        "Protected Bluetooth reads from coffee maker "
+                        "%s timed out or were refused without an "
+                        "error code. An unencrypted link is a "
+                        "possible cause; a dropped link, RF loss or "
+                        "an unresponsive machine can look the same. "
+                        "If it is powered on, awake and in range: "
+                        "through an ESPHome proxy set 'active: true' "
+                        "under bluetooth_proxy; on a local adapter "
+                        "pair the machine once with bluetoothctl on "
+                        "the Home Assistant host. Transport is "
+                        "reachable but machine status is not "
+                        "readable; do not treat this as a "
+                        "pairing-key/token problem until encryption "
+                        "is confirmed.",
+                        self.address,
+                    )
+                else:
+                    _LOGGER.warning(
+                        "Coffee maker %s refuses protected reads "
+                        "because the Bluetooth link is not "
+                        "encrypted. Through an ESPHome proxy set "
+                        "'active: true' under bluetooth_proxy; on a "
+                        "local adapter pair the machine once with "
+                        "bluetoothctl on the Home Assistant host. "
+                        "Transport is reachable but machine status "
+                        "is not readable; this is not a "
+                        "pairing-key/token problem until the link "
+                        "is encrypted.",
+                        self.address,
+                    )
         elif status.auth_required and not self._warned_auth:
             self._warned_auth = True
             _LOGGER.warning(
@@ -439,6 +459,8 @@ class NespressoCoordinator(DataUpdateCoordinator[NespressoMachineData]):
             auth_required=getattr(status, "auth_required", False),
             encryption_required=getattr(
                 status, "encryption_required", False),
+            encryption_inferred=getattr(
+                status, "encryption_inferred", False),
             error_list_code=getattr(status, "error_list_code", None),
             profile_version=getattr(status, "profile_version", None),
             bootloader_version=getattr(status, "bootloader_version", None),

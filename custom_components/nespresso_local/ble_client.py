@@ -524,6 +524,10 @@ class BleStatus(MachineStatus):
     wifi_ip: str | None = None
     auth_required: bool = False
     encryption_required: bool = False
+    # True when encryption_required is inferred from a timeout or
+    # blank refusal rather than proved by ATT 5/15 or a failed
+    # pairing attempt; diagnostics must then say "possible cause".
+    encryption_inferred: bool = False
 
 
 class BleAuthError(Exception):
@@ -627,6 +631,7 @@ class NespressoBleClient:
         # be encrypted, so callers stop spending GATT timeouts on
         # protected reads that cannot answer.
         self._encryption_blocked = False
+        self._encryption_inferred = False
         self._explicit_action = False
 
     async def async_close(self):
@@ -757,16 +762,25 @@ class NespressoBleClient:
             return True
         if client in _ENCRYPTED_CLIENTS:
             return True
+        # Remembered need may itself have been inferred from a
+        # timeout/blank refusal; only a pairing attempt failing
+        # this session (in _pair) upgrades it to proved. An
+        # already-elevated client keeps whichever it earned.
+        if client not in _ELEVATED_CLIENTS:
+            self._encryption_inferred = True
         if self._is_local_adapter(client):
             next_attempt = _LOCAL_ENCRYPTION_NEXT_ATTEMPT.get(
                 self.address, 0.0)
             if (not self._explicit_action
                     and time.monotonic() < next_attempt):
                 self._encryption_blocked = True
+                self._encryption_inferred = True
                 _LOGGER.debug(
-                    "Link to %s is not encrypted and local-adapter "
-                    "re-testing is backing off; skipping protected "
-                    "reads this poll", self.address)
+                    "Protected reads from %s previously timed out or "
+                    "were refused, possibly because the link is not "
+                    "encrypted; local-adapter re-testing is backing "
+                    "off, skipping protected reads this poll",
+                    self.address)
                 return False
             return True
         if client in _ELEVATED_CLIENTS:
@@ -813,6 +827,7 @@ class NespressoBleClient:
         try:
             await asyncio.wait_for(client.pair(), BLE_PAIR_TIMEOUT)
         except NotImplementedError:
+            self._encryption_inferred = False
             self._record_pair_failure()
             _LOGGER.log(
                 level,
@@ -824,6 +839,7 @@ class NespressoBleClient:
                 self.address)
             return False
         except Exception as pair_err:  # noqa: BLE001
+            self._encryption_inferred = False
             self._record_pair_failure()
             _LOGGER.log(
                 level,
@@ -868,17 +884,46 @@ class NespressoBleClient:
         the same thing on the CMID write and status read.
         """
         self._mark_needs_encryption(source)
+        # ATT 5/15 proves the link needs encryption. A timeout or
+        # blank refusal only suggests it: a dropped link, RF loss or
+        # an unresponsive machine looks the same, so wording for
+        # those must present encryption as a possible cause.
+        inferred = source != "ATT error"
+        self._encryption_inferred = inferred
         if self._is_local_adapter():
             self._record_local_encryption_failure()
             self._encryption_blocked = True
+            if inferred:
+                _LOGGER.warning(
+                    "A protected Bluetooth operation for %s timed "
+                    "out or was refused without an error code. An "
+                    "unencrypted link is a possible cause; a dropped "
+                    "link, RF loss or an unresponsive machine can "
+                    "look the same. If the machine is powered on, "
+                    "awake and in range on a local adapter, pair it "
+                    "once from a terminal on the Home Assistant host "
+                    "(bluetoothctl, agent NoInputNoOutput, pair %s); "
+                    "the integration cannot pair through BlueZ "
+                    "itself. Protected reads are skipped while this "
+                    "backs off, so polls stay fast until then.",
+                    self.address, self.address)
+                raise BleEncryptionError(
+                    "protected Bluetooth operation timed out or was "
+                    "refused; an unencrypted link is a possible "
+                    "cause (a dropped link or unresponsive machine "
+                    "can look the same) - if the machine is awake "
+                    "and in range, pair it once with bluetoothctl "
+                    "on the Home Assistant host"
+                ) from err
             _LOGGER.warning(
-                "Reading onboard status from %s timed out, so the "
-                "Bluetooth link is not encrypted. On a local adapter "
-                "pair the machine once from a terminal on the Home "
-                "Assistant host (bluetoothctl, agent NoInputNoOutput, "
-                "pair %s); the integration cannot pair through BlueZ "
-                "itself. Protected reads are skipped while this "
-                "backs off, so polls stay fast until then.",
+                "The Bluetooth link to %s is not encrypted "
+                "(insufficient-encryption error). On a local "
+                "adapter pair the machine once from a terminal on "
+                "the Home Assistant host (bluetoothctl, agent "
+                "NoInputNoOutput, pair %s); the integration cannot "
+                "pair through BlueZ itself. Protected reads are "
+                "skipped while this backs off, so polls stay fast "
+                "until then.",
                 self.address, self.address)
             raise BleEncryptionError(
                 "Bluetooth link is not encrypted; pair the machine "
@@ -895,6 +940,15 @@ class NespressoBleClient:
             await self._ensure_services()
             return True
         self._encryption_blocked = True
+        if self._encryption_inferred:
+            raise BleEncryptionError(
+                "protected Bluetooth operation timed out or was "
+                "refused; an unencrypted link is a possible cause "
+                "(a dropped link or unresponsive machine can look "
+                "the same) and pairing is backing off - through an "
+                "ESPHome proxy this needs 'active: true' under "
+                "bluetooth_proxy"
+            ) from err
         raise BleEncryptionError(
             "could not encrypt the Bluetooth link; through an ESPHome "
             "proxy this needs 'active: true' under bluetooth_proxy"
@@ -1195,10 +1249,11 @@ class NespressoBleClient:
             raw = await self._read(CHARS[self.family]["onboard"],
                                    signal_encryption=True)
         except BleEncryptionError:
-            # Plain link proved and could not be encrypted (or is
-            # backing off). Propagate so auth stops here instead of
-            # spending CMID/status timeouts on the same plain link,
-            # which is what made live polls take ~65 seconds.
+            # Encryption signal handled: proved by ATT/pairing
+            # failure, or inferred from a timeout/blank refusal
+            # and backing off. Propagate so auth stops here instead
+            # of spending CMID/status timeouts repeating it, which
+            # is what made live polls take ~65 seconds.
             raise
         except TimeoutError:
             # Reached only when the link already encrypted (or the
@@ -1253,6 +1308,7 @@ class NespressoBleClient:
 
     async def _connect_and_read(self) -> BleStatus:
         self._encryption_blocked = False
+        self._encryption_inferred = False
         self._explicit_action = False
         if not (self.persistent and self._client is not None
                 and getattr(self._client, "is_connected", False)):
@@ -1286,6 +1342,7 @@ class NespressoBleClient:
         if self._encryption_blocked:
             status.auth_required = True
             status.encryption_required = True
+            status.encryption_inferred = self._encryption_inferred
             status.failure_reason = "encryption_required"
             return status
 
@@ -1294,6 +1351,9 @@ class NespressoBleClient:
             if status.machine_state is None:
                 status.auth_required = True
                 status.encryption_required = self._encryption_blocked
+                status.encryption_inferred = (
+                    self._encryption_blocked
+                    and self._encryption_inferred)
                 status.failure_reason = (
                     "encryption_required" if status.encryption_required
                     else "auth_required")
@@ -1312,6 +1372,7 @@ class NespressoBleClient:
         except BleEncryptionError:
             status.auth_required = True
             status.encryption_required = True
+            status.encryption_inferred = self._encryption_inferred
             status.failure_reason = "encryption_required"
             return status
         except Exception as err:  # noqa: BLE001
@@ -1328,6 +1389,8 @@ class NespressoBleClient:
                 )
             status.auth_required = True
             status.encryption_required = self._encryption_blocked
+            status.encryption_inferred = (
+                self._encryption_blocked and self._encryption_inferred)
             status.failure_reason = (
                 "encryption_required" if status.encryption_required
                 else "auth_required")
@@ -1466,6 +1529,7 @@ class NespressoBleClient:
     # -- explicit user actions (never called automatically) -------------
     async def _session(self, action):
         self._encryption_blocked = False
+        self._encryption_inferred = False
         # A person just pressed/ran this: pairing backoff for polls
         # must not make the action fail without even trying.
         self._explicit_action = True
@@ -1489,6 +1553,19 @@ class NespressoBleClient:
                 ) from err
             if not auth_ok:
                 if self._encryption_blocked:
+                    if self._encryption_inferred:
+                        raise BleEncryptionError(
+                            "protected Bluetooth operation timed out "
+                            "or was refused; an unencrypted link is "
+                            "a possible cause (a dropped link or "
+                            "unresponsive machine can look the "
+                            "same). If the machine is awake and in "
+                            "range: through an ESPHome proxy set "
+                            "'active: true' under bluetooth_proxy, "
+                            "on a local adapter pair the machine "
+                            "once with bluetoothctl on the Home "
+                            "Assistant host"
+                        )
                     raise BleEncryptionError(
                         "Bluetooth link is not encrypted, so the "
                         "machine refuses protected operations; through "
