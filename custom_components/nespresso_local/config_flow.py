@@ -1,15 +1,10 @@
-"""Config flow: instance -> Submit -> background discovery.
+"""Config flow: Bluetooth discovery like Nespresso Smart.
 
-Add integration shows the instance setup form; pressing Submit
-creates the instance entry and closes the dialog immediately --
-it never scans or waits for a machine, awake or not. Home
-Assistant's background discovery (manifest Bluetooth service-UUID
-matchers) independently presents supported machines as Discovered
-cards at the top of Devices & services; the user adds a machine
-from its card (async_step_bluetooth -> confirm, optional auth
-token explained in text, no acknowledgement checkbox). One
-additional config entry per machine; machine identities and
-pairing credentials are unchanged.
+No instance and no manual setup form: Home Assistant background
+discovery (manifest Bluetooth service-UUID matchers) presents
+supported machines as Discovered cards; async_step_bluetooth ->
+bluetooth_confirm is the login/token screen. Manual Add aborts
+bluetooth_only, exactly like Nespresso Smart.
 """
 from __future__ import annotations
 
@@ -32,7 +27,7 @@ from .const import (
     CONF_DESCALING_DAYS, CONF_FAMILY, CONF_INSTANCE, CONF_NAME,
     CONF_PERSISTENT_CONNECTION, CONF_SCAN_INTERVAL, CONF_SEND_TX_LEVEL,
     DEFAULT_DESCALING_CAPSULES, DEFAULT_DESCALING_DAYS,
-    DEFAULT_SCAN_INTERVAL, DOMAIN, INSTANCE_UNIQUE_ID,
+    DEFAULT_SCAN_INTERVAL, DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -162,23 +157,9 @@ class NespressoLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    # -- Instance -> Submit (closes promptly) -------------------------
     async def async_step_user(self, user_input=None):
-        """Instance setup form; Submit closes immediately.
-
-        No scanning or waiting here, even if no machine is awake or
-        in range: Home Assistant background discovery presents
-        supported machines as Discovered cards independently.
-        """
-        if user_input is None:
-            return self.async_show_form(
-                step_id="user", data_schema=vol.Schema({})
-            )
-        await self.async_set_unique_id(INSTANCE_UNIQUE_ID)
-        self._abort_if_unique_id_configured()
-        return self.async_create_entry(
-            title="Nespresso Local", data={CONF_INSTANCE: True}
-        )
+        """Handle manual setup: direct user to auto-discovery."""
+        return self.async_abort(reason="bluetooth_only")
 
     async def async_step_dhcp(self, discovery_info):
         return await self._create_host(discovery_info.ip)

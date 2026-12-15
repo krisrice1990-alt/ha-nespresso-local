@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Already configured.",
+      "already_configured": "Machine is already configured.",
       "bluetooth_only": "This integration discovers machines via Bluetooth automatically. Ensure Bluetooth is enabled and the machine is powered on.",
       "reconfigure_successful": "Reconfiguration was successful",
       "not_supported": "That device is not a supported Nespresso machine.",
@@ -13,12 +13,9 @@
     "step": {
       "bluetooth_confirm": {
         "title": "Confirm Nespresso Machine",
-        "description": "Found {name}. If this machine has never been paired, leave the field below empty and submit: the integration will generate its own token and pair with the machine. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account instead, so both keep working (or the 16 character auth token from a Bluetooth capture). Note: a machine paired with a generated token may reject other tokens and the Nespresso app until it is factory reset, so only leave the field empty for a machine that has never been paired.",
+        "description": "Found {name}. Leave this empty on a machine that has never been paired and the integration generates its own token. If the Nespresso app already paired this machine, paste the 32 character pairing key from your Nespresso account so both keep working, or the 16 character auth token from a Bluetooth capture.",
         "data": {
           "auth_token": "Auth token or pairing key (optional)"
-        },
-        "data_description": {
-          "auth_token": "Leave empty only if the machine has never been paired. If the Nespresso app paired it, paste the pairing key from your Nespresso account."
         }
       },
       "reconfigure": {
@@ -27,10 +24,6 @@
         "data": {
           "auth_token": "Auth token or pairing key"
         }
-      },
-      "user": {
-        "title": "Nespresso Local",
-        "description": "Press Submit to set up Nespresso Local. This closes right away — it does not search or wait. Home Assistant then discovers supported Nespresso machines in the background and shows them under Discovered at the top of Devices & services; add your machine from its card there. Wake the machine and keep it near Home Assistant or a Bluetooth proxy so it can be heard. Only Nespresso machines are shown — other Bluetooth devices are ignored, and no IP or MAC address is needed."
       }
     }
   },

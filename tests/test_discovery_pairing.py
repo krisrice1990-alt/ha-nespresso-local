@@ -220,17 +220,29 @@ def test_translations_en_mirrors_strings_and_no_checkbox():
     assert _keys(strings) <= _keys(en)
     assert en == strings
     bc = en["config"]["step"]["bluetooth_confirm"]
-    assert "never been paired" in bc["description"]
-    assert "pairing key" in bc["description"]
-    assert "factory reset" in bc["description"]
-    assert bc["data"]["auth_token"]
+    assert bc == {
+        "title": "Confirm Nespresso Machine",
+        "description": (
+            "Found {name}. Leave this empty on a machine that has "
+            "never been paired and the integration generates its own "
+            "token. If the Nespresso app already paired this machine, "
+            "paste the 32 character pairing key from your Nespresso "
+            "account so both keep working, or the 16 character auth "
+            "token from a Bluetooth capture."),
+        "data": {"auth_token": "Auth token or pairing key (optional)"},
+    }
+    assert "user" not in en["config"]["step"]
+    assert en["config"]["abort"]["bluetooth_only"] == (
+        "This integration discovers machines via Bluetooth "
+        "automatically. Ensure Bluetooth is enabled and the machine "
+        "is powered on.")
     for text in (json.dumps(strings), json.dumps(en)):
         assert "pairing_ack" not in text
         assert "Nespresso Smart Local" not in text
     assert not hasattr(const, "CONF_PAIRING_ACK")
 
 
-# -- 3. instance -> Submit closes -> background discovery (.23) ------
+# -- 3. Nespresso Smart login: bluetooth discovery only (.25) ------
 import types as _types
 
 VENUS_UUID = "06aa1910-f22a-11e3-9daa-0002a5d5c51b"
@@ -248,43 +260,18 @@ def _workflow_flow(configured=()):
     return flow
 
 
-def test_user_step_shows_instance_form():
-    result = asyncio.run(_workflow_flow().async_step_user())
-    assert result["type"] == "form" and result["step_id"] == "user"
-    en = json.loads((PKG / "translations" / "en.json").read_text())
-    desc = en["config"]["step"]["user"]["description"]
-    assert "Submit" in desc and "Discovered" in desc
-    assert "does not search or wait" in desc
-
-
-def test_submit_creates_instance_immediately_no_scanning():
-    # No machine awake/in range must not matter: Submit creates the
-    # instance entry and closes, with no discovery machinery at all.
-    flow = _workflow_flow()
-    result = asyncio.run(flow.async_step_user({}))
-    assert result == {
-        "type": "create_entry",
-        "title": "Nespresso Local",
-        "data": {"instance": True},
-    }
-    assert flow._unique_id == const.INSTANCE_UNIQUE_ID
-    for gone in ("_discover_and_present", "_discover_bluetooth_machines",
-                 "_bluetooth_service_infos", "async_step_discovered",
-                 "async_step_not_found", "async_step_pick",
-                 "async_step_manual"):
-        assert not hasattr(flow, gone), gone
+def test_user_step_aborts_bluetooth_only_no_instance():
+    for user_input in (None, {}):
+        assert asyncio.run(
+            _workflow_flow().async_step_user(user_input)) == {
+                "type": "abort", "reason": "bluetooth_only"}
     source = (PKG / "config_flow.py").read_text()
-    assert "asyncio.sleep" not in source
-    assert "async_discovered_service_info" not in source
-
-
-def test_duplicate_instance_aborts():
-    flow = _workflow_flow(configured={const.INSTANCE_UNIQUE_ID})
-    try:
-        asyncio.run(flow.async_step_user({}))
-        raise AssertionError("duplicate instance must abort")
-    except _AbortFlow:
-        pass
+    assert "INSTANCE_UNIQUE_ID" not in source
+    assert "{CONF_INSTANCE: True}" not in source
+    for gone in ("_discover_and_present", "_discover_bluetooth_machines",
+                 "async_step_discovered", "async_step_not_found",
+                 "async_step_pick", "async_step_manual"):
+        assert not hasattr(_workflow_flow(), gone), gone
 
 
 def _integration_module():
