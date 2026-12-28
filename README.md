@@ -2,6 +2,9 @@
 
 ![Nespresso Local logo](custom_components/nespresso_local/brand/logo.png)
 
+[![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/ha-nespresso-local/total.svg)](https://github.com/krisrice1990-alt/ha-nespresso-local/releases)
+[![Support](https://img.shields.io/badge/support-PayPal-00457C?logo=paypal&logoColor=white)](https://paypal.me/ricearoni420)
+
 *Brand artwork: the horizontal logo above and the square
 [integration icon](custom_components/nespresso_local/brand/icon.png)
 (smart-home cup mark) ship in the integration's `brand/` folder for
