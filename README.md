@@ -18,7 +18,7 @@ use **Add from link** in the Marketplace and paste
 `https://github.com/krisrice1990-alt/ha-nespresso-local`, then
 install **Nespresso Local** and restart.
 
-This is a pre-release: the integration is built and tested with
+This is an early release: the integration is built and tested with
 simulated machines (94 tests), but a live machine read has not
 been verified yet. Please report what happens on a real machine
 in an issue, with the Home Assistant log lines for `nespresso`
