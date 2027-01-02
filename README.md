@@ -1,15 +1,26 @@
-# Nespresso Local — Home Assistant integration
+<div align="center">
 
-![Nespresso Local logo](custom_components/nespresso_local/brand/logo.png)
+<img src="custom_components/nespresso_local/brand/logo.png" width="112" alt="Nespresso Local">
 
-[![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/ha-nespresso-local/total.svg)](https://github.com/krisrice1990-alt/ha-nespresso-local/releases)
+# Nespresso Local
+
+### Nespresso smart machines in Home Assistant over local Bluetooth
+
+[![Home Assistant Integration](https://img.shields.io/badge/HOME%20ASSISTANT-INTEGRATION-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/)
+[![Latest release](https://img.shields.io/github/v/release/krisrice1990-alt/ha-nespresso-local?style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/krisrice1990-alt/ha-nespresso-local/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/ha-nespresso-local/total?style=for-the-badge&logo=github&logoColor=white&label=DOWNLOADS&labelColor=555555&color=8A2BE2)](https://github.com/krisrice1990-alt/ha-nespresso-local/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/krisrice1990-alt/ha-nespresso-local/tests.yaml?branch=main&style=for-the-badge&label=BUILD&labelColor=555555)](https://github.com/krisrice1990-alt/ha-nespresso-local/actions/workflows/tests.yaml)
+[![License](https://img.shields.io/github/license/krisrice1990-alt/ha-nespresso-local?style=for-the-badge&labelColor=555555)](LICENSE)
+
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=krisrice1990-alt&repository=ha-nespresso-local&category=integration)
 [![Support](https://img.shields.io/badge/support-PayPal-00457C?logo=paypal&logoColor=white)](https://paypal.me/ricearoni420)
+<!-- ha-marketplace:exclude-end -->
 
-*Brand artwork: the horizontal logo above and the square
-[integration icon](custom_components/nespresso_local/brand/icon.png)
-(smart-home cup mark) ship in the integration's `brand/` folder for
-Home Assistant and the Marketplace. Setup/device screenshots are
-pending live verification — none are shown rather than faking them.*
+</div>
+
+Setup/device screenshots are pending live verification — none are
+shown rather than faking them.
 
 ## Install
 Settings -> Marketplace -> search **Nespresso Local** -> Install,
