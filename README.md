@@ -11,6 +11,20 @@
 Home Assistant and the Marketplace. Setup/device screenshots are
 pending live verification — none are shown rather than faking them.*
 
+## Install
+Settings -> Marketplace -> search **Nespresso Local** -> Install,
+then restart Home Assistant. If it does not show in search yet,
+use **Add from link** in the Marketplace and paste
+`https://github.com/krisrice1990-alt/ha-nespresso-local`, then
+install **Nespresso Local** and restart.
+
+This is a pre-release: the integration is built and tested with
+simulated machines (93 tests), but a live machine read has not
+been verified yet. Please report what happens on a real machine
+in an issue, with the Home Assistant log lines for `nespresso`
+and diagnostics attached (diagnostics never include your auth
+token or Wi-Fi password).
+
 ## Setup
 Settings -> Devices & services -> Add integration -> Nespresso
 Local -> **Submit**. Submit finishes instantly -- it does not
@@ -136,7 +150,7 @@ keeps the main adapter free.
 | Water hardness / capsule counter | Built, readback-confirmed | App frame FF FF <level> FF |
 | Barista recipe/language, VMini FOTA check | Built | Documented characteristics |
 
-## Entities, events, options, services (v2026.12.2-local.26)
+## Entities, events, options, services (v0.1.0)
 Matched to Nespresso Smart's set, family-gated (Venus/Vertuo Next,
 Barista, VMini/Vertuo Up; milk entities only on Creatista/Lattissima):
 extra diagnostic sensors (profile/bootloader/bluetooth/recipe-db
@@ -189,8 +203,8 @@ frame to the machine's command characteristic: advanced/debugging
 only, a frame can brew or change settings, so only send frames you
 understand.
 
-## Next test
-1. Update in the Marketplace, restart Home Assistant.
+## Testing on a real machine
+1. Install or update in the Marketplace, restart Home Assistant.
 2. Wake the coffee maker, keep it in Bluetooth range.
 3. Settings -> Devices & services -> Add integration ->
    "Nespresso Local", press Submit (dialog closes right away),
@@ -211,18 +225,6 @@ understand.
 7. Settings test: change **Water hardness** by one level and confirm
    it stays at the new value after a refresh (readback).
 
-## Install via the Home Assistant Marketplace
-Home Assistant 2026.11+ renamed the community store to the **Marketplace**
-(Settings -> Marketplace). This repo is set up for it.
-
-1. Settings -> Marketplace -> **Add from link**
-2. Paste `https://github.com/krisrice1990-alt/ha-nespresso-local`
-   (connect GitHub in the Marketplace if it asks — needed for custom repos)
-3. Install **Nespresso Local**, restart Home Assistant
-4. Add the integration as in Next test above. Submit closes
-   immediately; background Bluetooth discovery then shows the
-   machine under Discovered. No IP entry or subnet scan is needed.
-
 ## Modelled on Nespresso Smart v2026.12.2
 This build follows
 renaudallard/homeassistant_nespresso_smart v2026.12.2 as the
@@ -232,4 +234,12 @@ same keys), same 60s scan interval, same device model fields, and BLE
 byte layouts from its docs/ble-protocol.md. The BLE client here is our
 own implementation, not copied code. Changes: domain
 `nespresso_local` (no clash), name "Nespresso Local", version
-`2026.12.2-local.26`.
+`0.1.0`.
+
+How this one differs: setup is an instant Submit followed by a
+**Discovered** card for the machine (only Nespresso machines are
+ever shown, never other Bluetooth devices), there is no IP or
+MAC entry and no subnet scan, brew controls are stricter (only an
+identified Expert gets them), unknown readings stay unknown
+instead of showing fake-healthy, and diagnostics never include
+the auth token, Wi-Fi password, or machine address.
