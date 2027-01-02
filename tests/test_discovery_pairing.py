@@ -290,7 +290,7 @@ def test_user_form_then_submit_instant_creates_instance_no_search():
                    "async_step_zeroconf"):
         assert banned not in source, banned
     manifest = json.loads((PKG / "manifest.json").read_text())
-    assert manifest["version"] == "2026.12.2-local.28"
+    assert manifest["version"] == "0.1.0"
     assert manifest["dependencies"] == ["bluetooth"]
     assert [m["service_uuid"] for m in manifest["bluetooth"]] == [
         "65241910-0253-11e7-93ae-92361f002671",
