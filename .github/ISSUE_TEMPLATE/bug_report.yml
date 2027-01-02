@@ -1,0 +1,25 @@
+name: Bug report
+description: Something is not working with Nespresso Local
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Attach Home Assistant log lines and diagnostics if you have them, with passwords and personal data removed.
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      description: Settings → About
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nespresso Local version
+    validations:
+      required: true
