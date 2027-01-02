@@ -405,7 +405,13 @@ def test_instance_setup_registers_discovery_and_replays_cached():
         start = _time.monotonic()
         assert await integration.async_setup_entry(hass, entry) is True
         assert _time.monotonic() - start < 1.0
-        await asyncio.sleep(0.05)  # background replay
+        # Background replay: wait for the dispatch instead of a
+        # fixed sleep, which raced on CI (dispatched still empty
+        # after 0.05s there).
+        for _ in range(200):
+            if dispatched:
+                break
+            await asyncio.sleep(0.01)
         return entry
 
     entry = asyncio.run(run())
@@ -435,7 +441,10 @@ def test_instance_setup_registers_discovery_and_replays_cached():
                        uuids=("96600100-526e-4676-a11a-af1eb848165b",)),
                  None)
         callback(_info("AA:BB:CC:DD:EE:09", name="TV", uuids=()), None)
-        await asyncio.sleep(0.05)
+        for _ in range(200):
+            if len(dispatched) >= 2:
+                break
+            await asyncio.sleep(0.01)
 
     asyncio.run(advertise())
     assert [d[2].address for d in dispatched] == [
