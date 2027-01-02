@@ -1,19 +1,6 @@
 {
   "domain": "nespresso_local",
   "name": "Nespresso Local",
-  "categories": [
-    "appliances_cleaning.cooking"
-  ],
-  "codeowners": [
-    "@krisrice1990-alt"
-  ],
-  "config_flow": true,
-  "documentation": "https://github.com/krisrice1990-alt/ha-nespresso-local",
-  "integration_type": "device",
-  "iot_class": "local_polling",
-  "requirements": [],
-  "version": "2026.12.2-local.28",
-  "issue_tracker": "https://github.com/krisrice1990-alt/ha-nespresso-local/issues",
   "bluetooth": [
     {
       "service_uuid": "65241910-0253-11e7-93ae-92361f002671"
@@ -25,7 +12,20 @@
       "service_uuid": "96600100-526e-4676-a11a-af1eb848165b"
     }
   ],
+  "categories": [
+    "appliances_cleaning.cooking"
+  ],
+  "codeowners": [
+    "@krisrice1990-alt"
+  ],
+  "config_flow": true,
   "dependencies": [
     "bluetooth"
-  ]
+  ],
+  "documentation": "https://github.com/krisrice1990-alt/ha-nespresso-local",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/krisrice1990-alt/ha-nespresso-local/issues",
+  "requirements": [],
+  "version": "0.1.0"
 }
