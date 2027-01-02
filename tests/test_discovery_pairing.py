@@ -492,3 +492,26 @@ def test_bluetooth_discovered_card_path_and_duplicate_abort():
     result = asyncio.run(unrelated.async_step_bluetooth(
         _info("AA:BB:CC:DD:EE:09", name="Nespresso", uuids=())))
     assert result == {"type": "abort", "reason": "not_supported"}
+
+def test_first_discovery_dispatch_on_freshly_booted_host():
+    # Regression: monotonic() is seconds since boot. With a 0.0
+    # default for "last dispatched", a host up for under 300s
+    # (a fresh CI runner, or HA right after a reboot) suppressed
+    # the first discovery card entirely.
+    integration = _integration_module()
+    integration.time = _types.SimpleNamespace(monotonic=lambda: 10.0)
+    hass, dispatched = _instance_hass()
+
+    async def run():
+        assert integration._dispatch_discovery(
+            hass, _info("AA:BB:CC:DD:EE:01")) is True
+        for _ in range(200):
+            if dispatched:
+                break
+            await asyncio.sleep(0.01)
+        # Repeat inside the throttle window stays suppressed.
+        assert integration._dispatch_discovery(
+            hass, _info("AA:BB:CC:DD:EE:01")) is False
+
+    asyncio.run(run())
+    assert [d[2].address for d in dispatched] == ["AA:BB:CC:DD:EE:01"]
