@@ -19,7 +19,7 @@ use **Add from link** in the Marketplace and paste
 install **Nespresso Local** and restart.
 
 This is a pre-release: the integration is built and tested with
-simulated machines (93 tests), but a live machine read has not
+simulated machines (94 tests), but a live machine read has not
 been verified yet. Please report what happens on a real machine
 in an issue, with the Home Assistant log lines for `nespresso`
 and diagnostics attached (diagnostics never include your auth
