@@ -96,7 +96,11 @@ def _dispatch_discovery(hass: HomeAssistant, service_info) -> bool:
     if _discovery_flow_in_progress(hass, key):
         return False
     now = time.monotonic()
-    if now - _DISCOVERY_DISPATCHED.get(key, 0.0) < _DISCOVERY_REDISPATCH_SECONDS:
+    last = _DISCOVERY_DISPATCHED.get(key)
+    # No default of 0.0: monotonic() is seconds since boot, so on a
+    # freshly booted host (now < 300) a 0.0 default would suppress
+    # the very first dispatch for five minutes.
+    if last is not None and now - last < _DISCOVERY_REDISPATCH_SECONDS:
         return False
     _DISCOVERY_DISPATCHED[key] = now
     _LOGGER.debug("Dispatching discovery flow for %s family=%s",
